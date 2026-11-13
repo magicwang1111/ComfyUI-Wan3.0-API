@@ -1,5 +1,10 @@
 {
   "provider": "tencent",
+  "bailian_base_url": "https://dashscope.aliyuncs.com/api/v1",
+  "bailian_api_key": "",
+  "bailian_poll_interval": 15,
+  "bailian_request_timeout": 120,
+  "bailian_max_wait_seconds": 3600,
   "opc_base_url": "https://model-router.edu-aliyun.com",
   "opc_api_key": "",
   "opc_poll_interval": 5,

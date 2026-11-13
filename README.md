@@ -1,6 +1,6 @@
 # ComfyUI Wan 3.0 API
 
-ComfyUI nodes for Wan 3.0 and Wan 3.0 Prime video generation through Tencent VOD, Vapeur, Kuaizi, or OPC. Select the provider in `config.json` (legacy `config.local.json` is also supported). Local images, videos, and audios use a private Alibaba Cloud OSS prefix. The Preview node saves the original MP4 under ComfyUI `output/video`.
+ComfyUI nodes for Wan 3.0 and Wan 3.0 Prime video generation through Tencent VOD, Vapeur, Kuaizi, OPC, or Alibaba Cloud Bailian (DashScope native). Select the provider in `config.json` (legacy `config.local.json` is also supported). Local images, videos, and audios use a private Alibaba Cloud OSS prefix. The Preview node saves the original MP4 under ComfyUI `output/video`.
 
 Video generation is a paid operation on all providers. OSS hosts input media separately from the Wan generation charge.
 
@@ -18,7 +18,24 @@ Use an Alibaba Cloud RAM identity restricted to `PutObject` and `DeleteObject` u
 
 ## Provider selection
 
-Both configuration files are read on each generation/query. Non-empty values in `config.json` override the same keys in `config.local.json`; other legacy settings, including OSS credentials, remain available. Set `provider` to `tencent`, `vapeur`, `kuaizi`, or `opc`; omitting it preserves Tencent behavior (unless `WAN3_PROVIDER` is set). Restart ComfyUI once after installing this code update. Subsequent configuration changes do not require a restart, but generation nodes must execute again to avoid ComfyUI reusing a cached result.
+Both configuration files are read on each generation/query. Non-empty values in `config.json` override the same keys in `config.local.json`; other legacy settings, including OSS credentials, remain available. Set `provider` to `tencent`, `vapeur`, `kuaizi`, `opc`, or `bailian`; omitting it preserves Tencent behavior (unless `WAN3_PROVIDER` is set). Restart ComfyUI once after installing this code update. Subsequent configuration changes do not require a restart, but generation nodes must execute again to avoid ComfyUI reusing a cached result.
+
+### Bailian (DashScope native)
+
+Calls Alibaba Cloud Model Studio (百炼) directly with the native Wan 3.0 API. Add to `config.local.json`:
+
+```json
+{
+  "provider": "bailian",
+  "bailian_base_url": "https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/api/v1",
+  "bailian_api_key": "YOUR_BAILIAN_API_KEY",
+  "bailian_poll_interval": 15,
+  "bailian_request_timeout": 120,
+  "bailian_max_wait_seconds": 3600
+}
+```
+
+`bailian_base_url` is the workspace's DashScope base URL (a bare host is accepted and `/api/v1` is appended; the default is `https://dashscope.aliyuncs.com/api/v1`). Model, endpoint and API key must belong to the same region. Do not use the `compatible-mode/v1` (OpenAI-compatible) URL here. Generation is `POST {base}/services/aigc/video-generation/video-synthesis` with `X-DashScope-Async: enable`; polling is `GET {base}/tasks/{task_id}`. Models `3.0` / `3.0-prime` map to `wan3.0-video` / `wan3.0-video-prime`. Payload rules, media combinations, file/link and audio-only reference support, error handling and OSS upload are identical to OPC below. Non-empty JSON values override `BAILIAN_API_KEY`, `BAILIAN_BASE_URL`, `BAILIAN_POLL_INTERVAL`, `BAILIAN_REQUEST_TIMEOUT`, and `BAILIAN_MAX_WAIT_SECONDS`.
 
 ### OPC
 

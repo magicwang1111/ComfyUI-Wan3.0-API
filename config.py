@@ -25,8 +25,8 @@ class VapeurConfig:
 def load_provider(data: dict | None = None) -> str:
     data = load_json_config() if data is None else data
     provider = str(_value(data, "provider", "WAN3_PROVIDER", "tencent")).strip().lower()
-    if provider not in {"tencent", "vapeur", "kuaizi", "opc"}:
-        raise ValueError("provider must be tencent, vapeur, kuaizi, or opc.")
+    if provider not in {"tencent", "vapeur", "kuaizi", "opc", "bailian"}:
+        raise ValueError("provider must be tencent, vapeur, kuaizi, opc, or bailian.")
     return provider
 
 
@@ -104,6 +104,28 @@ def load_opc_config(data: dict | None = None) -> OpcConfig:
         poll_interval=_positive_float(_value(data, "opc_poll_interval", "OPC_POLL_INTERVAL", 5), "opc_poll_interval"),
         request_timeout=_positive_int(_value(data, "opc_request_timeout", "OPC_REQUEST_TIMEOUT", 120), "opc_request_timeout", 5),
         max_wait_seconds=_positive_int(_value(data, "opc_max_wait_seconds", "OPC_MAX_WAIT_SECONDS", 3600), "opc_max_wait_seconds", 30),
+    )
+
+
+def load_bailian_config(data: dict | None = None) -> OpcConfig:
+    data = load_json_config() if data is None else data
+    api_key = str(_value(data, "bailian_api_key", "BAILIAN_API_KEY", "")).strip()
+    if not api_key:
+        raise ValueError("Bailian requires bailian_api_key in config.json/config.local.json or BAILIAN_API_KEY.")
+    base_url = str(_value(data, "bailian_base_url", "BAILIAN_BASE_URL", "https://dashscope.aliyuncs.com/api/v1")).strip().rstrip("/")
+    if "://" not in base_url:
+        base_url = "https://" + base_url
+    parsed = urlsplit(base_url)
+    if (parsed.scheme != "https" or not parsed.netloc or parsed.path not in {"", "/api/v1"}
+            or parsed.query or parsed.fragment or parsed.username or parsed.password):
+        raise ValueError("bailian_base_url must be an HTTPS DashScope origin, optionally ending in /api/v1.")
+    if not parsed.path:
+        base_url += "/api/v1"
+    return OpcConfig(
+        api_key=api_key, base_url=base_url,
+        poll_interval=_positive_float(_value(data, "bailian_poll_interval", "BAILIAN_POLL_INTERVAL", 15), "bailian_poll_interval"),
+        request_timeout=_positive_int(_value(data, "bailian_request_timeout", "BAILIAN_REQUEST_TIMEOUT", 120), "bailian_request_timeout", 5),
+        max_wait_seconds=_positive_int(_value(data, "bailian_max_wait_seconds", "BAILIAN_MAX_WAIT_SECONDS", 3600), "bailian_max_wait_seconds", 30),
     )
 
 

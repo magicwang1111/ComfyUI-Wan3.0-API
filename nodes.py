@@ -11,10 +11,13 @@ import requests
 
 import folder_paths
 
-from .config import load_json_config, load_oss_config, load_tencent_config, load_provider, load_vapeur_config, load_kuaizi_config, load_opc_config
+from .config import load_json_config, load_oss_config, load_tencent_config, load_provider, load_vapeur_config, load_kuaizi_config, load_opc_config, load_bailian_config
 from .opc import (
     OpcClient, OpcTaskError, OpcSubmissionUncertain,
     build_payload as opc_payload, validate_media as opc_validate_media, video_result as opc_result,
+)
+from .bailian import (
+    BailianClient, build_payload as bailian_payload, validate_media as bailian_validate_media, video_result as bailian_result,
 )
 from .kuaizi import (
     KuaiziClient, KuaiziTaskError, KuaiziSubmissionUncertain,
@@ -111,7 +114,16 @@ def _cleanup(oss: OssClient, object_keys: list[str]) -> None:
 def _generate(request: WanVideoRequest, media: list[tuple[MediaBlob, str, str]], *, prompt_required: bool):
     data = load_json_config()
     provider = load_provider(data)
-    if provider == "opc":
+    if provider == "bailian":
+        api_config = load_bailian_config(data)
+        client_type = BailianClient
+        result_parser = bailian_result
+        bailian_payload(request)
+        bailian_validate_media(
+            [(item.get("Category"), item.get("Usage")) for item in request.file_infos]
+            + [(category, usage) for _, category, usage in media]
+        )
+    elif provider == "opc":
         api_config = load_opc_config(data)
         client_type = OpcClient
         result_parser = opc_result
@@ -297,8 +309,8 @@ class WanReferenceToVideo:
         optional["reference_images"] = ("IMAGE", {"lazy": True})
         optional.update({f"reference_video_{index}": ("VIDEO",) for index in range(1, 6)})
         optional.update({f"reference_audio_{index}": ("AUDIO",) for index in range(1, 6)})
-        optional["reference_file_url"] = ("STRING", {"default": "", "tooltip": "OPC: public document URL; requires enhance_prompt Enabled."})
-        optional["reference_link_url"] = ("STRING", {"default": "", "tooltip": "OPC: public webpage URL; requires enhance_prompt Enabled."})
+        optional["reference_file_url"] = ("STRING", {"default": "", "tooltip": "OPC/Bailian: public document URL; requires enhance_prompt Enabled."})
+        optional["reference_link_url"] = ("STRING", {"default": "", "tooltip": "OPC/Bailian: public webpage URL; requires enhance_prompt Enabled."})
         return {"required": _common_required(aspect_ratio=True), "optional": optional,
                 "hidden": {"dynprompt": "DYNPROMPT", "unique_id": "UNIQUE_ID"}}
 
@@ -336,8 +348,8 @@ class WanReferenceToVideo:
         file_url = str(kwargs.get("reference_file_url") or "").strip()
         link_url = str(kwargs.get("reference_link_url") or "").strip()
         if file_url or link_url or (audio_blobs and not image_blobs and not video_blobs):
-            if load_provider(load_json_config()) != "opc":
-                raise ValueError("File/link inputs and audio-only reference mode currently require provider opc.")
+            if load_provider(load_json_config()) not in {"opc", "bailian"}:
+                raise ValueError("File/link inputs and audio-only reference mode currently require provider opc or bailian.")
         if not image_blobs and not video_blobs and not audio_blobs and not file_url and not link_url:
             raise ValueError("Reference mode requires at least one image, video, audio, file, or link.")
         video_duration = sum(blob.duration or 0 for blob in video_blobs)
@@ -387,11 +399,12 @@ class WanQueryTask:
             raise ValueError("task_id is required.")
         data = load_json_config()
         provider = load_provider(data)
-        if provider in {"vapeur", "kuaizi", "opc"}:
+        if provider in {"vapeur", "kuaizi", "opc", "bailian"}:
             client_type, config_loader, result_parser = {
                 "vapeur": (VapeurClient, load_vapeur_config, vapeur_result),
                 "kuaizi": (KuaiziClient, load_kuaizi_config, kuaizi_result),
                 "opc": (OpcClient, load_opc_config, opc_result),
+                "bailian": (BailianClient, load_bailian_config, bailian_result),
             }[provider]
             api_config = config_loader(data)
             with client_type(api_config) as client:
