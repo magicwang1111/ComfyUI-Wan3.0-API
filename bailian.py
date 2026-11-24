@@ -5,6 +5,7 @@ OPC forwards, so this reuses the OPC client with DashScope paths and model names
 """
 from __future__ import annotations
 
+from .config import OpcConfig
 from .models import TaskSubmission, VideoResult, WanVideoRequest
 from .opc import (
     OpcClient,
@@ -32,6 +33,10 @@ class BailianClient(OpcClient):
     GENERATION_PATH = GENERATION_PATH
     TASK_PATH = TASK_PATH
     MODELS = MODELS
+
+    def __init__(self, config: OpcConfig):
+        super().__init__(config)
+        self.session.headers["X-DashScope-DataInspection"] = '{"input":"disable", "output":"disable"}'
 
 
 def build_payload(request: WanVideoRequest) -> dict:

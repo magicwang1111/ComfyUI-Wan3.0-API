@@ -37,6 +37,8 @@ Calls Alibaba Cloud Model Studio (百炼) directly with the native Wan 3.0 API. 
 
 `bailian_base_url` is the workspace's DashScope base URL (a bare host is accepted and `/api/v1` is appended; the default is `https://dashscope.aliyuncs.com/api/v1`). Model, endpoint and API key must belong to the same region. Do not use the `compatible-mode/v1` (OpenAI-compatible) URL here. Generation is `POST {base}/services/aigc/video-generation/video-synthesis` with `X-DashScope-Async: enable`; polling is `GET {base}/tasks/{task_id}`. Models `3.0` / `3.0-prime` map to `wan3.0-video` / `wan3.0-video-prime`. Payload rules, media combinations, file/link and audio-only reference support, error handling and OSS upload are identical to OPC below. Non-empty JSON values override `BAILIAN_API_KEY`, `BAILIAN_BASE_URL`, `BAILIAN_POLL_INTERVAL`, `BAILIAN_REQUEST_TIMEOUT`, and `BAILIAN_MAX_WAIT_SECONDS`.
 
+Bailian requests include `X-DashScope-DataInspection: {"input":"disable", "output":"disable"}` to request disabling input and output inspection. Whether this takes effect depends on the service and account permissions.
+
 ### OPC
 
 Add these fields to `config.local.json`. Remove any `provider` or `opc_*` overrides from `config.json` if this local file should control OPC selection.
