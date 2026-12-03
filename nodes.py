@@ -61,6 +61,19 @@ def _session_id() -> str:
     return f"wan3-{uuid.uuid4().hex[:24]}"
 
 
+def _workflow_hook():
+    """Account Manager's submit/collect hook, when the queue owner installed it.
+
+    Returning None keeps this plugin's original synchronous behaviour, which is
+    what happens on a stock ComfyUI or with the feature switched off.
+    """
+    try:
+        from server import PromptServer
+    except ImportError:
+        return None
+    return getattr(PromptServer.instance, "account_manager_wan_workflow", None)
+
+
 def _object_key(prefix: str, session_id: str, extension: str) -> str:
     date = dt.datetime.now().strftime("%Y%m%d")
     return f"{prefix}/wan3/{date}/{session_id}/{uuid.uuid4().hex}.{extension}"
@@ -146,7 +159,26 @@ def _generate(request: WanVideoRequest, media: list[tuple[MediaBlob, str, str]],
         api_config = load_tencent_config(data)
         client_type = TencentVodClient
         result_parser = video_result
+
+    # Account Manager may own this call: answer before touching any media so a
+    # resumed prompt never re-uploads its reference images.
+    hook = _workflow_hook()
+    if hook is not None:
+        try:
+            replayed = hook.replay()
+        except AttributeError:
+            replayed = None
+        if replayed is not None:
+            return replayed
+
     if not media:
+        if hook is not None:
+            try:
+                handed = hook.submit(request, [], prompt_required=prompt_required)
+            except AttributeError:
+                handed = None
+            if handed is not None:
+                return handed
         with client_type(api_config) as client:
             submission = client.create_video(request, prompt_required=prompt_required)
             task = client.wait_for_task(submission.task_id)
@@ -157,6 +189,14 @@ def _generate(request: WanVideoRequest, media: list[tuple[MediaBlob, str, str]],
         raise ValueError(
             "oss_signed_url_expires must be at least the provider max_wait_seconds + 600 seconds."
         )
+    if hook is not None:
+        try:
+            handed = hook.submit(request, media, prompt_required=prompt_required)
+        except AttributeError:
+            handed = None
+        if handed is not None:
+            return handed
+
     object_keys: list[str] = []
     submission: TaskSubmission | None = None
     terminal = False
