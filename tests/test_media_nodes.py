@@ -82,6 +82,35 @@ def test_node_mappings_and_public_contracts():
     assert list(preview_inputs) == ["video_url"]
 
 
+@pytest.mark.parametrize('low_disk', [False, True])
+def test_download_checks_disk_per_chunk_and_publishes_only_complete_file(tmp_path, low_disk):
+    hook = mock.Mock()
+    if low_disk:
+        hook.before_download.side_effect = [None, OSError('low disk')]
+    response = mock.MagicMock()
+    response.__enter__.return_value = response
+    response.iter_content.return_value = [b'first', b'second']
+    final = tmp_path / 'video_00001_.mp4'
+    with (
+        mock.patch.object(nodes, '_workflow_hook', return_value=hook),
+        mock.patch.object(nodes.folder_paths, 'get_output_directory', return_value=str(tmp_path)),
+        mock.patch.object(nodes.folder_paths, 'get_save_image_path', return_value=(str(tmp_path), 'video', 1, '', '')),
+        mock.patch.object(nodes.requests, 'get', return_value=response),
+    ):
+        if low_disk:
+            with pytest.raises(RuntimeError, match='low disk'):
+                nodes.WanPreviewVideo().download('https://video')
+            assert not final.exists()
+            hook.downloaded.assert_has_calls([mock.call(5), mock.call(-5)])
+        else:
+            result = nodes.WanPreviewVideo().download('https://video')
+            assert result['result'] == (str(final),)
+            assert final.read_bytes() == b'firstsecond'
+            hook.downloaded.assert_has_calls([mock.call(5), mock.call(6)])
+    hook.before_download.assert_has_calls([mock.call(5), mock.call(6)])
+    assert not list(tmp_path.glob('*.part'))
+
+
 def test_text_node_does_not_upload_oss():
     with mock.patch.object(nodes, "_generate", return_value=fake_result()) as generate:
         result = nodes.WanTextToVideo().generate("3.0", "demo", "480P", "16:9", 2)

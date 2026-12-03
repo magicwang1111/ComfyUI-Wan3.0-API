@@ -521,20 +521,31 @@ class WanPreviewVideo:
         os.makedirs(full_output_folder, exist_ok=True)
         file = f"{filename}_{counter:05}_.mp4"
         file_path = os.path.join(full_output_folder, file)
+        temporary = file_path + '.part'
+        hook = _workflow_hook()
+        accounted = 0
         try:
             with requests.get(video_url, stream=True, timeout=(15, 600)) as response:
                 response.raise_for_status()
-                with open(file_path, "wb") as handle:
-                    for chunk in response.iter_content(chunk_size=1024 * 1024):
+                with open(temporary, "wb") as handle:
+                    for chunk in response.iter_content(chunk_size=8 * 1024 * 1024):
                         if chunk:
+                            if hook is not None:
+                                hook.before_download(len(chunk))
                             handle.write(chunk)
-            if not os.path.getsize(file_path):
+                            if hook is not None:
+                                hook.downloaded(len(chunk))
+                                accounted += len(chunk)
+            if not os.path.getsize(temporary):
                 raise RuntimeError("Downloaded video is empty.")
+            os.replace(temporary, file_path)
         except Exception as exc:
-            if os.path.exists(file_path):
-                os.remove(file_path)
+            if os.path.exists(temporary):
+                os.remove(temporary)
+            if hook is not None:
+                hook.downloaded(-accounted)
             raise RuntimeError(
-                "Video download failed; the Temporary URL may have expired. "
+                f"Video download failed: {exc}. "
                 "Query the task_id and retry."
             ) from exc
         preview_url = _local_media_url(file, subfolder, "output")
