@@ -74,6 +74,20 @@ def _workflow_hook():
     return getattr(PromptServer.instance, "account_manager_wan_workflow", None)
 
 
+def _hook_call(hook, name: str, *args, **kwargs):
+    """Ask the hook one question; None means it does not take this call.
+
+    Only a hook that lacks the method entirely is treated as "not managed".
+    Any exception raised inside the hook propagates: once Account Manager has
+    started handling a call, falling back to the synchronous path could send a
+    second paid request for the same video.
+    """
+    method = getattr(hook, name, None)
+    if method is None:
+        return None
+    return method(*args, **kwargs)
+
+
 def _object_key(prefix: str, session_id: str, extension: str) -> str:
     date = dt.datetime.now().strftime("%Y%m%d")
     return f"{prefix}/wan3/{date}/{session_id}/{uuid.uuid4().hex}.{extension}"
@@ -164,19 +178,13 @@ def _generate(request: WanVideoRequest, media: list[tuple[MediaBlob, str, str]],
     # resumed prompt never re-uploads its reference images.
     hook = _workflow_hook()
     if hook is not None:
-        try:
-            replayed = hook.replay()
-        except AttributeError:
-            replayed = None
+        replayed = _hook_call(hook, "replay")
         if replayed is not None:
             return replayed
 
     if not media:
         if hook is not None:
-            try:
-                handed = hook.submit(request, [], prompt_required=prompt_required)
-            except AttributeError:
-                handed = None
+            handed = _hook_call(hook, "submit", request, [], prompt_required=prompt_required)
             if handed is not None:
                 return handed
         with client_type(api_config) as client:
@@ -190,10 +198,7 @@ def _generate(request: WanVideoRequest, media: list[tuple[MediaBlob, str, str]],
             "oss_signed_url_expires must be at least the provider max_wait_seconds + 600 seconds."
         )
     if hook is not None:
-        try:
-            handed = hook.submit(request, media, prompt_required=prompt_required)
-        except AttributeError:
-            handed = None
+        handed = _hook_call(hook, "submit", request, media, prompt_required=prompt_required)
         if handed is not None:
             return handed
 

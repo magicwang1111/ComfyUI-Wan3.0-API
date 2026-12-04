@@ -384,3 +384,53 @@ def test_multimodal_oss_cleanup_and_retention(error, deletes):
         for i, kind in enumerate(["reference_image", "reference_video", "reference_audio"])
     ]
     assert oss.delete.call_count == deletes
+
+
+def _opc_config():
+    return mock.patch.object(nodes, "load_json_config", return_value={"provider": "opc", "opc_api_key": "test"})
+
+
+@pytest.mark.parametrize("stage", ["replay", "submit"])
+@pytest.mark.parametrize("failure", [AttributeError("hook internals"), RuntimeError("ledger busy")])
+def test_hook_errors_never_fall_back_to_a_paid_synchronous_submission(stage, failure):
+    hook = mock.Mock()
+    hook.replay.return_value = None
+    getattr(hook, stage).side_effect = failure
+    with (
+        _opc_config(),
+        mock.patch.object(nodes, "_workflow_hook", return_value=hook),
+        mock.patch("wan3_api.opc.requests.Session.request") as http,
+        pytest.raises(type(failure)),
+    ):
+        nodes._generate(request(), [], prompt_required=True)
+    http.assert_not_called()
+
+
+def test_hook_that_declines_keeps_the_original_synchronous_path():
+    hook = mock.Mock()
+    hook.replay.return_value = None
+    hook.submit.return_value = None
+    submitted = TaskSubmission("qwen_task", "req")
+    with (
+        _opc_config(),
+        mock.patch.object(nodes, "_workflow_hook", return_value=hook),
+        mock.patch.object(OpcClient, "create_video", return_value=submitted) as create,
+        mock.patch.object(OpcClient, "wait_for_task", return_value={"status": "SUCCEEDED"}),
+        mock.patch.object(nodes, "opc_result", return_value="done"),
+    ):
+        assert nodes._generate(request(), [], prompt_required=True) == "done"
+    create.assert_called_once()
+
+
+def test_hook_without_the_methods_is_treated_as_not_installed():
+    hook = object()
+    submitted = TaskSubmission("qwen_task", "req")
+    with (
+        _opc_config(),
+        mock.patch.object(nodes, "_workflow_hook", return_value=hook),
+        mock.patch.object(OpcClient, "create_video", return_value=submitted) as create,
+        mock.patch.object(OpcClient, "wait_for_task", return_value={"status": "SUCCEEDED"}),
+        mock.patch.object(nodes, "opc_result", return_value="done"),
+    ):
+        assert nodes._generate(request(), [], prompt_required=True) == "done"
+    create.assert_called_once()
