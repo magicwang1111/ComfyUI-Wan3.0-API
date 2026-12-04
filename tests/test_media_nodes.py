@@ -255,3 +255,23 @@ def test_oss_cleanup_only_after_terminal_task(terminal, expected_deletes):
     ):
         nodes._generate(request, [(MediaBlob(b"x", "image/jpeg", "jpg"), "Image", "Reference")], prompt_required=False)
     assert oss.delete.call_count == expected_deletes
+
+
+def test_concurrent_downloads_with_the_same_counter_never_overwrite_each_other(tmp_path):
+    taken = tmp_path / 'video_00001_.mp4'
+    taken.write_bytes(b'another prompt')
+    response = mock.MagicMock()
+    response.__enter__.return_value = response
+    response.iter_content.return_value = [b'mine']
+    with (
+        mock.patch.object(nodes, '_workflow_hook', return_value=None),
+        mock.patch.object(nodes.folder_paths, 'get_output_directory', return_value=str(tmp_path)),
+        mock.patch.object(nodes.folder_paths, 'get_save_image_path', return_value=(str(tmp_path), 'video', 1, '', '')),
+        mock.patch.object(nodes.requests, 'get', return_value=response),
+    ):
+        result = nodes.WanPreviewVideo().download('https://video')
+    assert taken.read_bytes() == b'another prompt'
+    assert result['result'] == (str(tmp_path / 'video_00002_.mp4'),)
+    assert (tmp_path / 'video_00002_.mp4').read_bytes() == b'mine'
+    assert result['ui']['images'][0]['filename'] == 'video_00002_.mp4'
+    assert not list(tmp_path.glob('*.part'))

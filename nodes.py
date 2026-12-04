@@ -503,6 +503,30 @@ def _local_media_url(filename, subfolder, folder_type):
     })
 
 
+def _publish_video(temporary: str, folder: str, filename: str, counter: int) -> tuple[str, str]:
+    """Move a finished download to the first free ``<name>_<counter>_.mp4``.
+
+    Several workers share one output folder and compute the counter from the
+    files present, so two downloads can pick the same name at the same time.
+    The name is claimed with an exclusive create before the move, so one
+    prompt's video can never replace another's.
+    """
+    while True:
+        file = f"{filename}_{counter:05}_.mp4"
+        path = os.path.join(folder, file)
+        try:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        except FileExistsError:
+            counter += 1
+            continue
+        try:
+            os.replace(temporary, path)
+        except BaseException:
+            os.remove(path)
+            raise
+        return file, path
+
+
 class WanPreviewVideo:
     @classmethod
     def INPUT_TYPES(cls):
@@ -524,9 +548,9 @@ class WanPreviewVideo:
             output_dir,
         )
         os.makedirs(full_output_folder, exist_ok=True)
-        file = f"{filename}_{counter:05}_.mp4"
-        file_path = os.path.join(full_output_folder, file)
-        temporary = file_path + '.part'
+        # Unique per download: several workers share the output folder and can
+        # compute the same counter at the same moment.
+        temporary = os.path.join(full_output_folder, f"{filename}_{counter:05}_.{uuid.uuid4().hex}.part")
         hook = _workflow_hook()
         accounted = 0
         try:
@@ -543,7 +567,7 @@ class WanPreviewVideo:
                                 accounted += len(chunk)
             if not os.path.getsize(temporary):
                 raise RuntimeError("Downloaded video is empty.")
-            os.replace(temporary, file_path)
+            file, file_path = _publish_video(temporary, full_output_folder, filename, counter)
         except Exception as exc:
             if os.path.exists(temporary):
                 os.remove(temporary)
