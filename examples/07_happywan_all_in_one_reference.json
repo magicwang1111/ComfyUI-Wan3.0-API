@@ -1,6 +1,6 @@
 {
- "last_node_id": 7,
- "last_link_id": 6,
+ "last_node_id": 6,
+ "last_link_id": 5,
  "nodes": [
   {
    "id": 1,
@@ -80,56 +80,6 @@
   },
   {
    "id": 3,
-   "type": "BatchImagesNode",
-   "pos": [
-    -80,
-    200
-   ],
-   "size": [
-    210,
-    86
-   ],
-   "flags": {},
-   "order": 4,
-   "mode": 0,
-   "inputs": [
-    {
-     "name": "images.image0",
-     "type": "IMAGE",
-     "link": 1,
-     "label": "image0"
-    },
-    {
-     "name": "images.image1",
-     "type": "IMAGE",
-     "link": 2,
-     "label": "image1"
-    },
-    {
-     "name": "images.image2",
-     "type": "IMAGE",
-     "link": null,
-     "label": "image2",
-     "shape": 7
-    }
-   ],
-   "outputs": [
-    {
-     "name": "IMAGE",
-     "type": "IMAGE",
-     "links": [
-      3
-     ]
-    }
-   ],
-   "properties": {
-    "Node name for S&R": "BatchImagesNode"
-   },
-   "widgets_values": [],
-   "title": "图1, 图2 ... (batch order)"
-  },
-  {
-   "id": 4,
    "type": "LoadVideo",
    "pos": [
     -420,
@@ -148,7 +98,7 @@
      "name": "VIDEO",
      "type": "VIDEO",
      "links": [
-      4
+      3
      ]
     }
    ],
@@ -162,7 +112,7 @@
    "title": "视频1"
   },
   {
-   "id": 5,
+   "id": 4,
    "type": "LoadAudio",
    "pos": [
     -420,
@@ -181,7 +131,7 @@
      "name": "AUDIO",
      "type": "AUDIO",
      "links": [
-      5
+      4
      ]
     }
    ],
@@ -196,122 +146,59 @@
    "title": "音频1"
   },
   {
-   "id": 6,
+   "id": 5,
    "type": "HappyWan Preview Reference To Video",
    "pos": [
-    200,
+    -40,
     200
    ],
    "size": [
     460,
-    520
+    560
    ],
    "flags": {},
-   "order": 5,
+   "order": 4,
    "mode": 0,
    "inputs": [
     {
-     "name": "reference_images",
+     "name": "image_01",
+     "label": "image_01",
      "type": "IMAGE",
+     "link": 1
+    },
+    {
+     "name": "image_02",
+     "label": "image_02",
+     "type": "IMAGE",
+     "link": 2
+    },
+    {
+     "name": "image_03",
+     "label": "image_03",
+     "type": "IMAGE",
+     "link": null
+    },
+    {
+     "name": "video_01",
+     "label": "video_01",
+     "type": "VIDEO",
      "link": 3
     },
     {
-     "name": "reference_video_1",
+     "name": "video_02",
+     "label": "video_02",
      "type": "VIDEO",
+     "link": null
+    },
+    {
+     "name": "audio_01",
+     "label": "audio_01",
+     "type": "AUDIO",
      "link": 4
     },
     {
-     "name": "reference_video_2",
-     "type": "VIDEO",
-     "link": null
-    },
-    {
-     "name": "reference_video_3",
-     "type": "VIDEO",
-     "link": null
-    },
-    {
-     "name": "reference_video_4",
-     "type": "VIDEO",
-     "link": null
-    },
-    {
-     "name": "reference_video_5",
-     "type": "VIDEO",
-     "link": null
-    },
-    {
-     "name": "reference_video_6",
-     "type": "VIDEO",
-     "link": null
-    },
-    {
-     "name": "reference_video_7",
-     "type": "VIDEO",
-     "link": null
-    },
-    {
-     "name": "reference_video_8",
-     "type": "VIDEO",
-     "link": null
-    },
-    {
-     "name": "reference_video_9",
-     "type": "VIDEO",
-     "link": null
-    },
-    {
-     "name": "reference_video_10",
-     "type": "VIDEO",
-     "link": null
-    },
-    {
-     "name": "reference_audio_1",
-     "type": "AUDIO",
-     "link": 5
-    },
-    {
-     "name": "reference_audio_2",
-     "type": "AUDIO",
-     "link": null
-    },
-    {
-     "name": "reference_audio_3",
-     "type": "AUDIO",
-     "link": null
-    },
-    {
-     "name": "reference_audio_4",
-     "type": "AUDIO",
-     "link": null
-    },
-    {
-     "name": "reference_audio_5",
-     "type": "AUDIO",
-     "link": null
-    },
-    {
-     "name": "reference_audio_6",
-     "type": "AUDIO",
-     "link": null
-    },
-    {
-     "name": "reference_audio_7",
-     "type": "AUDIO",
-     "link": null
-    },
-    {
-     "name": "reference_audio_8",
-     "type": "AUDIO",
-     "link": null
-    },
-    {
-     "name": "reference_audio_9",
-     "type": "AUDIO",
-     "link": null
-    },
-    {
-     "name": "reference_audio_10",
+     "name": "audio_02",
+     "label": "audio_02",
      "type": "AUDIO",
      "link": null
     }
@@ -321,7 +208,7 @@
      "name": "video_url",
      "type": "STRING",
      "links": [
-      6
+      5
      ]
     },
     {
@@ -349,10 +236,10 @@
    ]
   },
   {
-   "id": 7,
+   "id": 6,
    "type": "Wan 3.0 API Preview Video",
    "pos": [
-    720,
+    480,
     200
    ],
    "size": [
@@ -360,13 +247,14 @@
     520
    ],
    "flags": {},
-   "order": 6,
+   "order": 5,
    "mode": 0,
    "inputs": [
     {
      "name": "video_url",
+     "label": "video_url",
      "type": "STRING",
-     "link": 6
+     "link": 5
     }
    ],
    "outputs": [
@@ -387,7 +275,7 @@
    1,
    1,
    0,
-   3,
+   5,
    0,
    "IMAGE"
   ],
@@ -395,7 +283,7 @@
    2,
    2,
    0,
-   3,
+   5,
    1,
    "IMAGE"
   ],
@@ -403,31 +291,23 @@
    3,
    3,
    0,
-   6,
-   0,
-   "IMAGE"
-  ],
-  [
-   4,
-   4,
-   0,
-   6,
-   1,
+   5,
+   3,
    "VIDEO"
   ],
   [
-   5,
-   5,
+   4,
+   4,
    0,
-   6,
-   11,
+   5,
+   5,
    "AUDIO"
   ],
   [
-   6,
-   6,
+   5,
+   5,
    0,
-   7,
+   6,
    0,
    "STRING"
   ]
@@ -435,7 +315,7 @@
  "groups": [],
  "config": {},
  "extra": {
-  "note": "HappyWan Preview (happywan-preview, Bailian only) all-in-one reference. Replace the example files. Prompt refers to media by type and order: 图1..图50 (IMAGE batch order), 视频1..视频10, 音频1..音频10. Each video/audio 2-45 s, totals <= 45 s. reference_task_type: reference / edit (ratio adaptive, duration -1) / extend (ratio adaptive) / auto. Billable."
+  "note": "HappyWan Preview (happywan-preview, Bailian only) all-in-one reference. Replace the example files. 图N = image_NN, 视频N = video_NN, 音频N = audio_NN; connecting a socket adds the next empty one (max 50 images, 10 videos, 10 audios). Each video/audio 2-45 s, totals <= 45 s. reference_task_type: reference / edit (ratio adaptive, duration -1) / extend (ratio adaptive) / auto. Billable."
  },
  "version": 0.4
 }

@@ -9,4 +9,4 @@
 
 The generation nodes are billable. Example files never contain credentials.
 
-7. `07_happywan_all_in_one_reference.json` - HappyWan Preview (`happywan-preview`, Bailian only) all-in-one reference: two images (图1, 图2 via Batch Images), one video (视频1), and one audio (音频1).
+7. `07_happywan_all_in_one_reference.json` - HappyWan Preview (`happywan-preview`, Bailian only) all-in-one reference: two images (`image_01` = 图1, `image_02` = 图2), one video (`video_01` = 视频1), and one audio (`audio_01` = 音频1) on dynamic sockets.

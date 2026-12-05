@@ -7,6 +7,7 @@ Account Manager's async Wan hook, whose adapter only knows Wan 3.0 payloads.
 from __future__ import annotations
 
 import json
+import re
 
 from .config import load_bailian_config, load_json_config, load_oss_config
 from .happywan import (
@@ -146,15 +147,54 @@ class HappyWanFrameToVideo:
         return _outputs(_generate(request, media))
 
 
+DYNAMIC_INPUT_PATTERN = re.compile(r"^(image|video|audio)_(\d{2})$")
+DYNAMIC_INPUT_LIMITS = {"image": MAX_REFERENCE_IMAGES, "video": MAX_REFERENCE_VIDEOS, "audio": MAX_REFERENCE_AUDIOS}
+DYNAMIC_INPUT_TYPES = {"image": "IMAGE", "video": "VIDEO", "audio": "AUDIO"}
+
+
+class DynamicMediaInputs(dict):
+    """Accepts image_01..image_50, video_01..video_10 and audio_01..audio_10.
+
+    The front end (web/js/happywanDynamicInputs.js) adds one empty socket per
+    media type as the previous one is connected, so the node starts small.
+    """
+
+    def __contains__(self, key):
+        return self._input_type(key) is not None
+
+    def __getitem__(self, key):
+        input_type = self._input_type(key)
+        if input_type is None:
+            raise KeyError(key)
+        return (input_type, {"lazy": True}) if input_type == "IMAGE" else (input_type,)
+
+    def get(self, key, default=None):
+        return self[key] if key in self else default
+
+    @staticmethod
+    def _input_type(key):
+        match = DYNAMIC_INPUT_PATTERN.fullmatch(str(key))
+        if not match or not 1 <= int(match.group(2)) <= DYNAMIC_INPUT_LIMITS[match.group(1)]:
+            return None
+        return DYNAMIC_INPUT_TYPES[match.group(1)]
+
+
+def _dynamic_inputs(kwargs, media_type):
+    """Connected inputs of one media type, in socket order (图1 = image_01)."""
+    found = []
+    for name, value in kwargs.items():
+        match = DYNAMIC_INPUT_PATTERN.fullmatch(str(name))
+        if match and match.group(1) == media_type:
+            found.append((int(match.group(2)), name, value))
+    return sorted(found)
+
+
 class HappyWanReferenceToVideo:
     """全能参考: images, videos and audios in any combination; also edit/extend."""
 
     @classmethod
     def INPUT_TYPES(cls):
-        optional = {"reference_images": ("IMAGE", {"lazy": True, "tooltip": "图1..图N in batch order (max 50)"})}
-        optional.update({f"reference_video_{i}": ("VIDEO",) for i in range(1, MAX_REFERENCE_VIDEOS + 1)})
-        optional.update({f"reference_audio_{i}": ("AUDIO",) for i in range(1, MAX_REFERENCE_AUDIOS + 1)})
-        return {"required": _required(ratio_default="adaptive", task_type=True), "optional": optional,
+        return {"required": _required(ratio_default="adaptive", task_type=True), "optional": DynamicMediaInputs(),
                 "hidden": {"dynprompt": "DYNPROMPT", "unique_id": "UNIQUE_ID"}}
 
     RETURN_TYPES = RETURN_TYPES
@@ -163,16 +203,21 @@ class HappyWanReferenceToVideo:
     CATEGORY = NODE_CATEGORY
 
     def check_lazy_status(self, dynprompt=None, unique_id=None, **kwargs):
-        images = {name: kwargs[name] for name in ("reference_images",) if name in kwargs}
+        images = {name: value for _, name, value in _dynamic_inputs(kwargs, "image")}
         return required_image_inputs(dynprompt, unique_id, images)
 
     def generate(self, prompt, reference_task_type, resolution, ratio, duration, audio=True,
-                 return_last_frame=False, reference_images=None, dynprompt=None, unique_id=None, **kwargs):
-        images = _image_blobs(reference_images, dynprompt, unique_id, "reference_images", MAX_REFERENCE_IMAGES)
-        videos = [video_to_blob(kwargs[f"reference_video_{i}"], MAX_MEDIA_SECONDS, MAX_VIDEO_BYTES)
-                  for i in range(1, MAX_REFERENCE_VIDEOS + 1) if kwargs.get(f"reference_video_{i}") is not None]
-        audios = [audio_to_blob(kwargs[f"reference_audio_{i}"], MAX_MEDIA_SECONDS)
-                  for i in range(1, MAX_REFERENCE_AUDIOS + 1) if kwargs.get(f"reference_audio_{i}") is not None]
+                 return_last_frame=False, dynprompt=None, unique_id=None, **kwargs):
+        images = []
+        for _, name, value in _dynamic_inputs(kwargs, "image"):
+            # One image per socket keeps 图N equal to image_NN.
+            images.extend(_image_blobs(value, dynprompt, unique_id, name, 1))
+        videos = [video_to_blob(value, MAX_MEDIA_SECONDS, MAX_VIDEO_BYTES)
+                  for _, _, value in _dynamic_inputs(kwargs, "video") if value is not None]
+        audios = [audio_to_blob(value, MAX_MEDIA_SECONDS)
+                  for _, _, value in _dynamic_inputs(kwargs, "audio") if value is not None]
+        if len(images) > MAX_REFERENCE_IMAGES:
+            raise ValueError(f"At most {MAX_REFERENCE_IMAGES} reference images are supported.")
         if not images and not videos and not audios:
             raise ValueError("Reference mode requires at least one image, video, or audio.")
         if sum(blob.duration or 0 for blob in videos) > MAX_MEDIA_SECONDS:

@@ -13,7 +13,7 @@ Differences from the Wan 3.0 nodes:
 - No `enhance_prompt`, `seed`, `negative_prompt` or `super_resolution`; the API rejects `prompt_extend` and `seed`, so they are never sent.
 - `duration` is -1 (smart) or 2-45 seconds. `ratio` adds `21:9`.
 - `reference_task_type`: `reference`, `edit` (requires a reference video, `ratio=adaptive`, `duration=-1`), `extend` (requires a reference video, `ratio=adaptive`) or `auto`. Text and frame modes always send `auto`.
-- Reference To Video accepts up to 50 images (one IMAGE batch, in 图1..图N order), 10 videos and 10 audios in any combination. Each video/audio is 2-45 seconds and each total is at most 45 seconds; videos up to 200 MB. Images keep the Wan 3.0 local checks (256-5760 px, aspect 0.4-2.5, 10 MB).
+- Reference To Video uses dynamic sockets: `image_01`..`image_50`, `video_01`..`video_10`, `audio_01`..`audio_10`. Connecting a socket adds the next empty one, and disconnecting closes the gap, so 图N is always `image_NN` (视频N `video_NN`, 音频N `audio_NN`). Each image socket takes one image. Any combination of the three types is allowed. Each video/audio is 2-45 seconds and each total is at most 45 seconds; videos up to 200 MB. Images keep the Wan 3.0 local checks (256-5760 px, aspect 0.4-2.5, 10 MB).
 - Frame To Video accepts a first frame, a last frame, or both.
 - `return_last_frame` adds the generated last frame URL to the `last_frame_url` output. Connect `video_url` to `Wan 3.0 API Preview Video` to save the MP4.
 - Content inspection cannot be disabled for this model; the existing Bailian inspection header is still sent and accepted.

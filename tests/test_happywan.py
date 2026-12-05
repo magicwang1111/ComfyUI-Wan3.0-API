@@ -122,7 +122,7 @@ def test_text_node_uses_bailian_regardless_of_provider():
 
 
 def test_reference_node_uploads_and_cleans_up():
-    image = np.zeros((2, 256, 256, 3), dtype=np.float32)
+    image = np.zeros((1, 256, 256, 3), dtype=np.float32)
     oss = mock.MagicMock()
     oss.__enter__.return_value = oss
     oss.upload.side_effect = [UploadedObject(f"tmp/{i}", f"https://h/{i}") for i in range(3)]
@@ -139,7 +139,7 @@ def test_reference_node_uploads_and_cleans_up():
     ):
         result = happywan_nodes.HappyWanReferenceToVideo().generate(
             "图1和图2在视频1的场景里", "reference", "720P", "adaptive", 20, True, True,
-            reference_images=image, reference_video_1=FakeVideo(30),
+            image_02=image, image_01=image, video_01=FakeVideo(30),
         )
     assert result == ("https://h/v.mp4", "t-2", "https://h/l.jpg")
     payload = http.call_args_list[0].kwargs["json"]
@@ -151,7 +151,7 @@ def test_reference_node_uploads_and_cleans_up():
 def test_reference_node_rejects_long_video_total():
     with pytest.raises(ValueError, match="total duration"):
         happywan_nodes.HappyWanReferenceToVideo().generate(
-            "x", "reference", "720P", "adaptive", 5, reference_video_1=FakeVideo(30), reference_video_2=FakeVideo(20))
+            "x", "reference", "720P", "adaptive", 5, video_01=FakeVideo(30), video_02=FakeVideo(20))
 
 
 def test_query_node():
@@ -161,3 +161,23 @@ def test_query_node():
         mock.patch.object(HappyWanClient, "describe_task", return_value=detail),
     ):
         assert happywan_nodes.HappyWanQueryTask().query("t-1", False)[:3] == ("SUCCEEDED", "https://h/v.mp4", "https://h/l.jpg")
+
+
+def test_dynamic_inputs_schema():
+    optional = happywan_nodes.HappyWanReferenceToVideo.INPUT_TYPES()["optional"]
+    assert dict(optional) == {}  # the front end adds sockets
+    assert optional["image_01"] == ("IMAGE", {"lazy": True})
+    assert optional["video_10"] == ("VIDEO",) and optional["audio_10"] == ("AUDIO",)
+    assert "image_50" in optional and "image_51" not in optional and "video_11" not in optional
+    assert "reference_images" not in optional and "image_1" not in optional
+
+
+def test_dynamic_inputs_keep_socket_order():
+    kwargs = {"image_10": "j", "image_02": "b", "video_01": "v", "image_01": "a"}
+    assert [name for _, name, _ in happywan_nodes._dynamic_inputs(kwargs, "image")] == ["image_01", "image_02", "image_10"]
+
+
+def test_one_image_per_socket():
+    batch = np.zeros((2, 256, 256, 3), dtype=np.float32)
+    with pytest.raises(ValueError, match="At most 1"):
+        happywan_nodes.HappyWanReferenceToVideo().generate("x", "reference", "720P", "adaptive", 5, image_01=batch)
