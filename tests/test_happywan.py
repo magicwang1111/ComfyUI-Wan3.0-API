@@ -7,7 +7,7 @@ import pytest
 import wan3_api
 from wan3_api import config, happywan_nodes
 from wan3_api.happywan import HappyWanClient, HappyWanRequest, build_payload, validate, video_result
-from wan3_api.models import UploadedObject
+from wan3_api.models import TaskSubmission, UploadedObject, VideoResult
 
 WS = "https://ws-test.cn-beijing.maas.aliyuncs.com/api/v1"
 GEN = WS + "/services/aigc/video-generation/video-synthesis"
@@ -91,10 +91,10 @@ def test_valid_combinations():
 
 def test_result_and_missing_url():
     detail = {"output": {"task_status": "SUCCEEDED", "video_url": "https://h/v.mp4", "last_frame_url": "https://h/l.jpg"}}
-    result = video_result(detail, "t")
+    result = video_result(detail, TaskSubmission("t", "r"))
     assert (result.video_url, result.last_frame_url, result.status) == ("https://h/v.mp4", "https://h/l.jpg", "SUCCEEDED")
     with pytest.raises(Exception, match="no video_url"):
-        video_result({"output": {"task_status": "SUCCEEDED"}}, "t")
+        video_result({"output": {"task_status": "SUCCEEDED"}}, TaskSubmission("t", "r"))
 
 
 def test_nodes_registered():
@@ -181,3 +181,110 @@ def test_one_image_per_socket():
     batch = np.zeros((2, 256, 256, 3), dtype=np.float32)
     with pytest.raises(ValueError, match="At most 1"):
         happywan_nodes.HappyWanReferenceToVideo().generate("x", "reference", "720P", "adaptive", 5, image_01=batch)
+
+
+class Blocker:
+    pass
+
+
+class FakeHook:
+    PROVIDERS = ("opc", "bailian", "happywan")
+
+    def __init__(self, replay=None, submit=None):
+        self.replay_result, self.submit_result, self.submitted = replay, submit, []
+
+    def replay(self):
+        return self.replay_result
+
+    def submit(self, request, media=None, prompt_required=False, provider=None):
+        self.submitted.append((request, list(media or []), provider))
+        return self.submit_result
+
+
+def test_hook_takes_text_call_and_holds_outputs():
+    blocker = Blocker()
+    hook = FakeHook(submit=VideoResult(blocker, blocker, blocker, "", "WAITING", {}))
+    with (
+        mock.patch.object(happywan_nodes, "load_json_config", return_value=CFG),
+        mock.patch("wan3_api.nodes._workflow_hook", return_value=hook),
+        mock.patch("wan3_api.opc.requests.Session.request") as http,
+    ):
+        result = happywan_nodes.HappyWanTextToVideo().generate("demo", "480P", "16:9", 2, True, True)
+    assert result == (blocker, blocker, blocker)
+    request, media, provider = hook.submitted[0]
+    assert provider == "happywan" and media == [] and request.return_last_frame is True
+    http.assert_not_called()
+
+
+def test_hook_replay_returns_ledger_result_with_last_frame():
+    done = VideoResult("https://h/v.mp4", "t-9", "t-9", "", "SUCCEEDED", {"last_frame_url": "https://h/l.jpg"})
+    hook = FakeHook(replay=done)
+    with (
+        mock.patch.object(happywan_nodes, "load_json_config", return_value=CFG),
+        mock.patch("wan3_api.nodes._workflow_hook", return_value=hook),
+    ):
+        result = happywan_nodes.HappyWanTextToVideo().generate("demo", "480P", "16:9", 2, True, True)
+    assert result == ("https://h/v.mp4", "t-9", "https://h/l.jpg")
+    assert hook.submitted == []
+
+
+def test_hook_receives_media_before_upload():
+    image = np.zeros((1, 256, 256, 3), dtype=np.float32)
+    hook = FakeHook(submit=VideoResult("https://h/v.mp4", "t", "t", "", "SUCCEEDED", {}))
+    with (
+        mock.patch.object(happywan_nodes, "load_json_config", return_value=CFG),
+        mock.patch.object(happywan_nodes, "load_oss_config",
+                          return_value=config.OssConfig("host", "id", "secret", "bucket", "tmp", 86400, True)),
+        mock.patch.object(happywan_nodes, "OssClient") as oss,
+        mock.patch("wan3_api.nodes._workflow_hook", return_value=hook),
+    ):
+        result = happywan_nodes.HappyWanReferenceToVideo().generate(
+            "图1", "reference", "480P", "adaptive", 2, image_01=image)
+    assert result == ("https://h/v.mp4", "t", "")
+    _, media, provider = hook.submitted[0]
+    assert provider == "happywan" and [(c, u) for _, c, u in media] == [("Image", "Reference")]
+    oss.assert_not_called()  # Account Manager uploads the media itself
+
+
+def test_old_hook_without_happywan_keeps_sync_path():
+    class OldHook(FakeHook):
+        PROVIDERS = ("opc", "bailian", "kuaizi", "vapeur")
+    hook = OldHook()
+    with (
+        mock.patch.object(happywan_nodes, "load_json_config", return_value=CFG),
+        mock.patch("wan3_api.nodes._workflow_hook", return_value=hook),
+        mock.patch("wan3_api.opc.requests.Session.request", side_effect=[
+            response({"output": {"task_id": "t-1", "task_status": "PENDING"}, "request_id": "r"}),
+            response({"output": {"task_status": "SUCCEEDED", "video_url": "https://h/v.mp4"}}),
+        ]),
+    ):
+        assert happywan_nodes.HappyWanTextToVideo().generate("demo", "480P", "16:9", 2)[:2] == ("https://h/v.mp4", "t-1")
+    assert hook.submitted == []
+
+
+def test_hook_declined_falls_back_to_sync():
+    hook = FakeHook(submit=None)
+    with (
+        mock.patch.object(happywan_nodes, "load_json_config", return_value=CFG),
+        mock.patch("wan3_api.nodes._workflow_hook", return_value=hook),
+        mock.patch("wan3_api.opc.requests.Session.request", side_effect=[
+            response({"output": {"task_id": "t-1", "task_status": "PENDING"}, "request_id": "r"}),
+            response({"output": {"task_status": "SUCCEEDED", "video_url": "https://h/v.mp4"}}),
+        ]),
+    ):
+        assert happywan_nodes.HappyWanTextToVideo().generate("demo", "480P", "16:9", 2)[1] == "t-1"
+    assert len(hook.submitted) == 1
+
+
+def test_hook_error_is_not_retried_synchronously():
+    class Failing(FakeHook):
+        def submit(self, *args, **kwargs):
+            raise RuntimeError("submission unknown")
+    with (
+        mock.patch.object(happywan_nodes, "load_json_config", return_value=CFG),
+        mock.patch("wan3_api.nodes._workflow_hook", return_value=Failing()),
+        mock.patch("wan3_api.opc.requests.Session.request") as http,
+    ):
+        with pytest.raises(RuntimeError, match="unknown"):
+            happywan_nodes.HappyWanTextToVideo().generate("demo", "480P", "16:9", 2)
+    http.assert_not_called()

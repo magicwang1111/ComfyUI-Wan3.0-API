@@ -1,8 +1,9 @@
 """ComfyUI nodes for the Bailian invite-test model ``happywan-preview``.
 
 These nodes always call Bailian (the only platform serving this model),
-whatever ``provider`` is set to. They run synchronously and are not handed to
-Account Manager's async Wan hook, whose adapter only knows Wan 3.0 payloads.
+whatever ``provider`` is set to. When Account Manager's async Wan hook lists
+the ``happywan`` provider, the paid call is handed to it and the worker is
+released while Bailian renders; otherwise the node waits synchronously.
 """
 from __future__ import annotations
 
@@ -18,7 +19,8 @@ from .happywan import (
 from .media import audio_to_blob, video_to_blob
 from .image_files import required_image_inputs
 from .models import MediaBlob, TaskSubmission
-from .nodes import _cleanup, _file_info, _image_blobs, _object_key, _session_id
+from . import nodes as wan_nodes
+from .nodes import _cleanup, _file_info, _hook_call, _image_blobs, _object_key, _session_id
 from .opc import OpcSubmissionUncertain, OpcTaskError
 from .oss_client import OssClient
 from .tencent_vod import sanitize_task
@@ -27,6 +29,19 @@ NODE_CATEGORY = "HappyWan Preview"
 NODE_PREFIX = "HappyWan Preview"
 RETURN_TYPES = ("STRING", "STRING", "STRING")
 RETURN_NAMES = ("video_url", "task_id", "last_frame_url")
+HOOK_PROVIDER = "happywan"
+
+
+def _async_hook():
+    """Account Manager's hook, only when it knows how to run HappyWan calls.
+
+    An older Account Manager lacks the provider; the node then keeps its
+    synchronous path instead of handing it a request it cannot submit.
+    """
+    hook = wan_nodes._workflow_hook()
+    if hook is None or HOOK_PROVIDER not in tuple(getattr(hook, "PROVIDERS", ()) or ()):
+        return None
+    return hook
 
 
 def _generate(request: HappyWanRequest, media: list[tuple[MediaBlob, str, str]]) -> HappyWanResult:
@@ -34,14 +49,31 @@ def _generate(request: HappyWanRequest, media: list[tuple[MediaBlob, str, str]])
     api_config = load_bailian_config(data)
     validate(request, [(item.get("Category"), item.get("Usage")) for item in request.file_infos]
              + [(category, usage) for _, category, usage in media])
+
+    # Account Manager may own this call: answer before uploading anything so a
+    # resumed prompt never re-uploads or resubmits.
+    hook = _async_hook()
+    if hook is not None:
+        replayed = _hook_call(hook, "replay")
+        if replayed is not None:
+            return replayed
+
     if not media:
+        if hook is not None:
+            handed = _hook_call(hook, "submit", request, [], prompt_required=False, provider=HOOK_PROVIDER)
+            if handed is not None:
+                return handed
         with HappyWanClient(api_config) as client:
-            submission = client.create_happywan(request)
-            return video_result(client.wait_for_task(submission.task_id), submission.task_id)
+            submission = client.create_video(request)
+            return video_result(client.wait_for_task(submission.task_id), submission)
 
     oss_config = load_oss_config(data)
     if oss_config.signed_url_expires < api_config.max_wait_seconds + 600:
         raise ValueError("oss_signed_url_expires must be at least bailian_max_wait_seconds + 600 seconds.")
+    if hook is not None:
+        handed = _hook_call(hook, "submit", request, media, prompt_required=False, provider=HOOK_PROVIDER)
+        if handed is not None:
+            return handed
     object_keys: list[str] = []
     submission: TaskSubmission | None = None
     terminal = False
@@ -57,14 +89,14 @@ def _generate(request: HappyWanRequest, media: list[tuple[MediaBlob, str, str]])
                 object_keys.append(uploaded.object_key)
                 request.file_infos.append(_file_info(uploaded.url, category, usage))
             with HappyWanClient(api_config) as client:
-                submission = client.create_happywan(request)
+                submission = client.create_video(request)
                 try:
                     task = client.wait_for_task(submission.task_id)
                     terminal = True
                 except OpcTaskError as exc:
                     terminal = exc.terminal
                     raise
-                return video_result(task, submission.task_id)
+                return video_result(task, submission)
         except OpcSubmissionUncertain:
             submission_uncertain = True
             raise
@@ -99,8 +131,18 @@ def _request(prompt, resolution, ratio, duration, audio, return_last_frame, refe
     )
 
 
-def _outputs(result: HappyWanResult):
-    return (result.video_url, result.task_id, result.last_frame_url)
+def _outputs(result):
+    """Node outputs from a HappyWanResult or Account Manager's VideoResult.
+
+    While Account Manager holds the prompt, every field is an ExecutionBlocker;
+    reuse it for last_frame_url so nothing downstream runs on an empty value.
+    """
+    if getattr(result, "status", "") == "WAITING":
+        return (result.video_url, result.task_id, result.video_url)
+    last_frame_url = getattr(result, "last_frame_url", None)
+    if last_frame_url is None:
+        last_frame_url = (getattr(result, "raw", None) or {}).get("last_frame_url", "")
+    return (result.video_url, result.task_id, str(last_frame_url or ""))
 
 
 class HappyWanTextToVideo:
@@ -251,7 +293,7 @@ class HappyWanQueryTask:
             status = client.check_task(detail, task_id)
         video_url = last_frame_url = ""
         if status == "SUCCEEDED":
-            result = video_result(detail, task_id)
+            result = video_result(detail, TaskSubmission(task_id, str(detail.get("request_id") or "")))
             video_url, last_frame_url = result.video_url, result.last_frame_url
         result_json = json.dumps(sanitize_task(detail), ensure_ascii=False, separators=(",", ":"))
         return (status, video_url, last_frame_url, task_id, result_json)

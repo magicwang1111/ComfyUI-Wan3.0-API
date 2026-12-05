@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
-from .bailian import BailianClient, BailianTaskError
+from .bailian import BailianClient, BailianError, BailianSubmissionUncertain, BailianTaskError
 from .models import TaskSubmission
 
 MODEL = "happywan-preview"
@@ -58,6 +58,12 @@ class HappyWanResult:
     task_id: str
     status: str
     raw: dict[str, Any]
+    request_id: str = ""
+
+    @property
+    def video_id(self) -> str:
+        # Bailian has no separate video id; Account Manager records one anyway.
+        return self.task_id
 
 
 def validate(request: HappyWanRequest, categories: list[tuple[str, str]]) -> None:
@@ -126,16 +132,23 @@ def build_payload(request: HappyWanRequest) -> dict:
 
 
 class HappyWanClient(BailianClient):
+    """Bailian client for happywan-preview.
+
+    ``create_video`` / ``describe_task`` / ``check_task`` and ``video_result``
+    below are the interface Account Manager's async Wan adapter drives.
+    """
+
     LABEL = LABEL
 
-    def create_happywan(self, request: HappyWanRequest) -> TaskSubmission:
+    def create_video(self, request: HappyWanRequest, *, prompt_required: bool = False) -> TaskSubmission:
         return self.submit_payload(build_payload(request))
 
 
-def video_result(detail: dict, task_id: str) -> HappyWanResult:
+def video_result(detail: dict, submission: TaskSubmission) -> HappyWanResult:
+    task_id = submission.task_id
     output = detail.get("output") if isinstance(detail.get("output"), dict) else {}
     url = str(output.get("video_url") or "")
     if not url:
         raise BailianTaskError(f"{LABEL} task {task_id} completed but returned no video_url.", task_id, True)
     return HappyWanResult(url, str(output.get("last_frame_url") or ""), task_id,
-                          HappyWanClient.status(detail), detail)
+                          HappyWanClient.status(detail), detail, submission.request_id)
