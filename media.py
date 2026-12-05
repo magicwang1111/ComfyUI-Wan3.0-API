@@ -78,15 +78,15 @@ def first_image_blob(tensor) -> MediaBlob:
     return blobs[0]
 
 
-def video_to_blob(video) -> MediaBlob:
+def video_to_blob(video, max_seconds: float = 15, max_bytes: int = MAX_VIDEO_BYTES) -> MediaBlob:
     if video is None or not callable(getattr(video, "save_to", None)):
         raise ValueError("VIDEO input must support save_to(path).")
     duration_getter = getattr(video, "get_duration", None)
     if not callable(duration_getter):
         raise ValueError("VIDEO input must expose get_duration() for duration validation.")
     duration = float(duration_getter())
-    if not 2 <= duration <= 15:
-        raise ValueError("Each reference video must be between 2 and 15 seconds.")
+    if not 2 <= duration <= max_seconds:
+        raise ValueError(f"Each reference video must be between 2 and {max_seconds:g} seconds.")
     fd, path = tempfile.mkstemp(suffix=".mp4")
     os.close(fd)
     try:
@@ -96,13 +96,13 @@ def video_to_blob(video) -> MediaBlob:
     finally:
         if os.path.exists(path):
             os.remove(path)
-    _check_size(data, MAX_VIDEO_BYTES, "Video")
+    _check_size(data, max_bytes, "Video")
     if not data:
         raise ValueError("VIDEO input produced an empty MP4 file.")
     return MediaBlob(data=data, content_type="video/mp4", extension="mp4", duration=duration)
 
 
-def audio_to_blob(audio) -> MediaBlob:
+def audio_to_blob(audio, max_seconds: float = 15) -> MediaBlob:
     if not isinstance(audio, dict) or "waveform" not in audio or "sample_rate" not in audio:
         raise ValueError("AUDIO input must contain waveform and sample_rate.")
     waveform = audio["waveform"]
@@ -123,8 +123,8 @@ def audio_to_blob(audio) -> MediaBlob:
     if sample_rate <= 0:
         raise ValueError("AUDIO sample_rate must be greater than 0.")
     duration = waveform.shape[-1] / sample_rate
-    if not 2 <= duration <= 15:
-        raise ValueError("Each reference audio must be between 2 and 15 seconds.")
+    if not 2 <= duration <= max_seconds:
+        raise ValueError(f"Each reference audio must be between 2 and {max_seconds:g} seconds.")
     pcm = (numpy.clip(waveform.astype(numpy.float32), -1.0, 1.0).T * 32767).astype(numpy.int16)
     with io.BytesIO() as buffer:
         with wave.open(buffer, "wb") as wav_file:

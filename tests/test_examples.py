@@ -7,7 +7,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 def test_examples_are_valid_and_secret_free():
     examples = sorted((REPO_ROOT / "examples").glob("*.json"))
-    assert len(examples) == 6
+    assert len(examples) == 7
     forbidden = ("oss_access_key_secret", "tencent_secret_key", "Authorization")
     for path in examples:
         text = path.read_text(encoding="utf-8")

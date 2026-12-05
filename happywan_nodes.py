@@ -1,0 +1,222 @@
+"""ComfyUI nodes for the Bailian invite-test model ``happywan-preview``.
+
+These nodes always call Bailian (the only platform serving this model),
+whatever ``provider`` is set to. They run synchronously and are not handed to
+Account Manager's async Wan hook, whose adapter only knows Wan 3.0 payloads.
+"""
+from __future__ import annotations
+
+import json
+
+from .config import load_bailian_config, load_json_config, load_oss_config
+from .happywan import (
+    DURATIONS, MAX_MEDIA_SECONDS, MAX_REFERENCE_AUDIOS, MAX_REFERENCE_IMAGES, MAX_REFERENCE_VIDEOS,
+    MAX_VIDEO_BYTES, RATIOS, RESOLUTIONS, TASK_TYPES,
+    HappyWanClient, HappyWanRequest, HappyWanResult, validate, video_result,
+)
+from .media import audio_to_blob, video_to_blob
+from .image_files import required_image_inputs
+from .models import MediaBlob, TaskSubmission
+from .nodes import _cleanup, _file_info, _image_blobs, _object_key, _session_id
+from .opc import OpcSubmissionUncertain, OpcTaskError
+from .oss_client import OssClient
+from .tencent_vod import sanitize_task
+
+NODE_CATEGORY = "HappyWan Preview"
+NODE_PREFIX = "HappyWan Preview"
+RETURN_TYPES = ("STRING", "STRING", "STRING")
+RETURN_NAMES = ("video_url", "task_id", "last_frame_url")
+
+
+def _generate(request: HappyWanRequest, media: list[tuple[MediaBlob, str, str]]) -> HappyWanResult:
+    data = load_json_config()
+    api_config = load_bailian_config(data)
+    validate(request, [(item.get("Category"), item.get("Usage")) for item in request.file_infos]
+             + [(category, usage) for _, category, usage in media])
+    if not media:
+        with HappyWanClient(api_config) as client:
+            submission = client.create_happywan(request)
+            return video_result(client.wait_for_task(submission.task_id), submission.task_id)
+
+    oss_config = load_oss_config(data)
+    if oss_config.signed_url_expires < api_config.max_wait_seconds + 600:
+        raise ValueError("oss_signed_url_expires must be at least bailian_max_wait_seconds + 600 seconds.")
+    object_keys: list[str] = []
+    submission: TaskSubmission | None = None
+    terminal = False
+    submission_uncertain = False
+    with OssClient(oss_config) as oss:
+        try:
+            for index, (blob, category, usage) in enumerate(media, start=1):
+                object_key = _object_key(oss_config.prefix, request.session_id, blob.extension)
+                try:
+                    uploaded = oss.upload(object_key, blob, timeout=api_config.request_timeout)
+                except Exception as exc:
+                    raise RuntimeError(f"OSS {category} upload {index} failed: {exc}") from exc
+                object_keys.append(uploaded.object_key)
+                request.file_infos.append(_file_info(uploaded.url, category, usage))
+            with HappyWanClient(api_config) as client:
+                submission = client.create_happywan(request)
+                try:
+                    task = client.wait_for_task(submission.task_id)
+                    terminal = True
+                except OpcTaskError as exc:
+                    terminal = exc.terminal
+                    raise
+                return video_result(task, submission.task_id)
+        except OpcSubmissionUncertain:
+            submission_uncertain = True
+            raise
+        finally:
+            if oss_config.cleanup_after_task and not submission_uncertain and (submission is None or terminal):
+                _cleanup(oss, object_keys)
+
+
+def _required(*, ratio_default: str, task_type: bool = False) -> dict:
+    required = {"prompt": ("STRING", {"multiline": True, "default": ""})}
+    if task_type:
+        required["reference_task_type"] = (TASK_TYPES, {
+            "default": "reference",
+            "tooltip": "reference: 参考生视频; edit: 编辑视频1 (ratio adaptive, duration -1); "
+                       "extend: 延长视频1 (ratio adaptive); auto: 模型自动判断（邀测期间较慢）",
+        })
+    required.update({
+        "resolution": (RESOLUTIONS, {"default": "720P"}),
+        "ratio": (RATIOS, {"default": ratio_default}),
+        "duration": (DURATIONS, {"default": 5, "tooltip": "-1 = smart duration; 2-45 seconds"}),
+        "audio": ("BOOLEAN", {"default": True}),
+        "return_last_frame": ("BOOLEAN", {"default": False}),
+    })
+    return required
+
+
+def _request(prompt, resolution, ratio, duration, audio, return_last_frame, reference_task_type="auto"):
+    return HappyWanRequest(
+        prompt=str(prompt or ""), resolution=str(resolution), ratio=str(ratio), duration=int(duration),
+        session_id=_session_id(), audio=bool(audio), reference_task_type=str(reference_task_type),
+        return_last_frame=bool(return_last_frame),
+    )
+
+
+def _outputs(result: HappyWanResult):
+    return (result.video_url, result.task_id, result.last_frame_url)
+
+
+class HappyWanTextToVideo:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": _required(ratio_default="16:9")}
+
+    RETURN_TYPES = RETURN_TYPES
+    RETURN_NAMES = RETURN_NAMES
+    FUNCTION = "generate"
+    CATEGORY = NODE_CATEGORY
+
+    def generate(self, prompt, resolution, ratio, duration, audio=True, return_last_frame=False):
+        if not str(prompt or "").strip():
+            raise ValueError("prompt is required for text-to-video.")
+        request = _request(prompt, resolution, ratio, duration, audio, return_last_frame)
+        return _outputs(_generate(request, []))
+
+
+class HappyWanFrameToVideo:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": _required(ratio_default="adaptive"),
+                "optional": {"first_frame": ("IMAGE", {"lazy": True}), "last_frame": ("IMAGE", {"lazy": True})},
+                "hidden": {"dynprompt": "DYNPROMPT", "unique_id": "UNIQUE_ID"}}
+
+    RETURN_TYPES = RETURN_TYPES
+    RETURN_NAMES = RETURN_NAMES
+    FUNCTION = "generate"
+    CATEGORY = NODE_CATEGORY
+
+    def check_lazy_status(self, dynprompt=None, unique_id=None, **kwargs):
+        images = {name: kwargs[name] for name in ("first_frame", "last_frame") if name in kwargs}
+        return required_image_inputs(dynprompt, unique_id, images)
+
+    def generate(self, prompt, resolution, ratio, duration, audio=True, return_last_frame=False,
+                 first_frame=None, last_frame=None, dynprompt=None, unique_id=None):
+        first = _image_blobs(first_frame, dynprompt, unique_id, "first_frame", 1)
+        last = _image_blobs(last_frame, dynprompt, unique_id, "last_frame", 1)
+        if not first and not last:
+            raise ValueError("Connect first_frame, last_frame, or both.")
+        media = [(blob, "Image", "FirstFrame") for blob in first] + [(blob, "Image", "LastFrame") for blob in last]
+        request = _request(prompt, resolution, ratio, duration, audio, return_last_frame)
+        return _outputs(_generate(request, media))
+
+
+class HappyWanReferenceToVideo:
+    """全能参考: images, videos and audios in any combination; also edit/extend."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        optional = {"reference_images": ("IMAGE", {"lazy": True, "tooltip": "图1..图N in batch order (max 50)"})}
+        optional.update({f"reference_video_{i}": ("VIDEO",) for i in range(1, MAX_REFERENCE_VIDEOS + 1)})
+        optional.update({f"reference_audio_{i}": ("AUDIO",) for i in range(1, MAX_REFERENCE_AUDIOS + 1)})
+        return {"required": _required(ratio_default="adaptive", task_type=True), "optional": optional,
+                "hidden": {"dynprompt": "DYNPROMPT", "unique_id": "UNIQUE_ID"}}
+
+    RETURN_TYPES = RETURN_TYPES
+    RETURN_NAMES = RETURN_NAMES
+    FUNCTION = "generate"
+    CATEGORY = NODE_CATEGORY
+
+    def check_lazy_status(self, dynprompt=None, unique_id=None, **kwargs):
+        images = {name: kwargs[name] for name in ("reference_images",) if name in kwargs}
+        return required_image_inputs(dynprompt, unique_id, images)
+
+    def generate(self, prompt, reference_task_type, resolution, ratio, duration, audio=True,
+                 return_last_frame=False, reference_images=None, dynprompt=None, unique_id=None, **kwargs):
+        images = _image_blobs(reference_images, dynprompt, unique_id, "reference_images", MAX_REFERENCE_IMAGES)
+        videos = [video_to_blob(kwargs[f"reference_video_{i}"], MAX_MEDIA_SECONDS, MAX_VIDEO_BYTES)
+                  for i in range(1, MAX_REFERENCE_VIDEOS + 1) if kwargs.get(f"reference_video_{i}") is not None]
+        audios = [audio_to_blob(kwargs[f"reference_audio_{i}"], MAX_MEDIA_SECONDS)
+                  for i in range(1, MAX_REFERENCE_AUDIOS + 1) if kwargs.get(f"reference_audio_{i}") is not None]
+        if not images and not videos and not audios:
+            raise ValueError("Reference mode requires at least one image, video, or audio.")
+        if sum(blob.duration or 0 for blob in videos) > MAX_MEDIA_SECONDS:
+            raise ValueError(f"Reference video total duration must not exceed {MAX_MEDIA_SECONDS} seconds.")
+        if sum(blob.duration or 0 for blob in audios) > MAX_MEDIA_SECONDS:
+            raise ValueError(f"Reference audio total duration must not exceed {MAX_MEDIA_SECONDS} seconds.")
+        media = ([(blob, "Image", "Reference") for blob in images]
+                 + [(blob, "Video", "Reference") for blob in videos]
+                 + [(blob, "Audio", "Reference") for blob in audios])
+        request = _request(prompt, resolution, ratio, duration, audio, return_last_frame, reference_task_type)
+        return _outputs(_generate(request, media))
+
+
+class HappyWanQueryTask:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"task_id": ("STRING", {"default": ""}),
+                             "wait_for_completion": ("BOOLEAN", {"default": True})}}
+
+    RETURN_TYPES = ("STRING", "STRING", "STRING", "STRING", "STRING")
+    RETURN_NAMES = ("status", "video_url", "last_frame_url", "task_id", "result_json")
+    FUNCTION = "query"
+    CATEGORY = NODE_CATEGORY
+
+    def query(self, task_id, wait_for_completion=True):
+        task_id = str(task_id or "").strip()
+        if not task_id:
+            raise ValueError("task_id is required.")
+        with HappyWanClient(load_bailian_config(load_json_config())) as client:
+            detail = client.wait_for_task(task_id) if wait_for_completion else client.describe_task(task_id)
+            status = client.check_task(detail, task_id)
+        video_url = last_frame_url = ""
+        if status == "SUCCEEDED":
+            result = video_result(detail, task_id)
+            video_url, last_frame_url = result.video_url, result.last_frame_url
+        result_json = json.dumps(sanitize_task(detail), ensure_ascii=False, separators=(",", ":"))
+        return (status, video_url, last_frame_url, task_id, result_json)
+
+
+NODE_CLASS_MAPPINGS = {
+    f"{NODE_PREFIX} Text To Video": HappyWanTextToVideo,
+    f"{NODE_PREFIX} Frame To Video": HappyWanFrameToVideo,
+    f"{NODE_PREFIX} Reference To Video": HappyWanReferenceToVideo,
+    f"{NODE_PREFIX} Query Task": HappyWanQueryTask,
+}
+
+NODE_DISPLAY_NAME_MAPPINGS = {key: key for key in NODE_CLASS_MAPPINGS}

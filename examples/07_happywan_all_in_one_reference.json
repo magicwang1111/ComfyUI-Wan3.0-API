@@ -1,0 +1,441 @@
+{
+ "last_node_id": 7,
+ "last_link_id": 6,
+ "nodes": [
+  {
+   "id": 1,
+   "type": "LoadImage",
+   "pos": [
+    -420,
+    0
+   ],
+   "size": [
+    300,
+    320
+   ],
+   "flags": {},
+   "order": 0,
+   "mode": 0,
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "IMAGE",
+     "type": "IMAGE",
+     "links": [
+      1
+     ]
+    },
+    {
+     "name": "MASK",
+     "type": "MASK",
+     "links": null
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "LoadImage"
+   },
+   "widgets_values": [
+    "example.png",
+    "image"
+   ],
+   "title": "图1"
+  },
+  {
+   "id": 2,
+   "type": "LoadImage",
+   "pos": [
+    -420,
+    360
+   ],
+   "size": [
+    300,
+    320
+   ],
+   "flags": {},
+   "order": 1,
+   "mode": 0,
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "IMAGE",
+     "type": "IMAGE",
+     "links": [
+      2
+     ]
+    },
+    {
+     "name": "MASK",
+     "type": "MASK",
+     "links": null
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "LoadImage"
+   },
+   "widgets_values": [
+    "example.png",
+    "image"
+   ],
+   "title": "图2"
+  },
+  {
+   "id": 3,
+   "type": "BatchImagesNode",
+   "pos": [
+    -80,
+    200
+   ],
+   "size": [
+    210,
+    86
+   ],
+   "flags": {},
+   "order": 4,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "images.image0",
+     "type": "IMAGE",
+     "link": 1,
+     "label": "image0"
+    },
+    {
+     "name": "images.image1",
+     "type": "IMAGE",
+     "link": 2,
+     "label": "image1"
+    },
+    {
+     "name": "images.image2",
+     "type": "IMAGE",
+     "link": null,
+     "label": "image2",
+     "shape": 7
+    }
+   ],
+   "outputs": [
+    {
+     "name": "IMAGE",
+     "type": "IMAGE",
+     "links": [
+      3
+     ]
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "BatchImagesNode"
+   },
+   "widgets_values": [],
+   "title": "图1, 图2 ... (batch order)"
+  },
+  {
+   "id": 4,
+   "type": "LoadVideo",
+   "pos": [
+    -420,
+    720
+   ],
+   "size": [
+    300,
+    420
+   ],
+   "flags": {},
+   "order": 2,
+   "mode": 0,
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "VIDEO",
+     "type": "VIDEO",
+     "links": [
+      4
+     ]
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "LoadVideo"
+   },
+   "widgets_values": [
+    "example.mp4",
+    "image"
+   ],
+   "title": "视频1"
+  },
+  {
+   "id": 5,
+   "type": "LoadAudio",
+   "pos": [
+    -420,
+    1180
+   ],
+   "size": [
+    300,
+    140
+   ],
+   "flags": {},
+   "order": 3,
+   "mode": 0,
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "AUDIO",
+     "type": "AUDIO",
+     "links": [
+      5
+     ]
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "LoadAudio"
+   },
+   "widgets_values": [
+    "example.wav",
+    null,
+    ""
+   ],
+   "title": "音频1"
+  },
+  {
+   "id": 6,
+   "type": "HappyWan Preview Reference To Video",
+   "pos": [
+    200,
+    200
+   ],
+   "size": [
+    460,
+    520
+   ],
+   "flags": {},
+   "order": 5,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "reference_images",
+     "type": "IMAGE",
+     "link": 3
+    },
+    {
+     "name": "reference_video_1",
+     "type": "VIDEO",
+     "link": 4
+    },
+    {
+     "name": "reference_video_2",
+     "type": "VIDEO",
+     "link": null
+    },
+    {
+     "name": "reference_video_3",
+     "type": "VIDEO",
+     "link": null
+    },
+    {
+     "name": "reference_video_4",
+     "type": "VIDEO",
+     "link": null
+    },
+    {
+     "name": "reference_video_5",
+     "type": "VIDEO",
+     "link": null
+    },
+    {
+     "name": "reference_video_6",
+     "type": "VIDEO",
+     "link": null
+    },
+    {
+     "name": "reference_video_7",
+     "type": "VIDEO",
+     "link": null
+    },
+    {
+     "name": "reference_video_8",
+     "type": "VIDEO",
+     "link": null
+    },
+    {
+     "name": "reference_video_9",
+     "type": "VIDEO",
+     "link": null
+    },
+    {
+     "name": "reference_video_10",
+     "type": "VIDEO",
+     "link": null
+    },
+    {
+     "name": "reference_audio_1",
+     "type": "AUDIO",
+     "link": 5
+    },
+    {
+     "name": "reference_audio_2",
+     "type": "AUDIO",
+     "link": null
+    },
+    {
+     "name": "reference_audio_3",
+     "type": "AUDIO",
+     "link": null
+    },
+    {
+     "name": "reference_audio_4",
+     "type": "AUDIO",
+     "link": null
+    },
+    {
+     "name": "reference_audio_5",
+     "type": "AUDIO",
+     "link": null
+    },
+    {
+     "name": "reference_audio_6",
+     "type": "AUDIO",
+     "link": null
+    },
+    {
+     "name": "reference_audio_7",
+     "type": "AUDIO",
+     "link": null
+    },
+    {
+     "name": "reference_audio_8",
+     "type": "AUDIO",
+     "link": null
+    },
+    {
+     "name": "reference_audio_9",
+     "type": "AUDIO",
+     "link": null
+    },
+    {
+     "name": "reference_audio_10",
+     "type": "AUDIO",
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "name": "video_url",
+     "type": "STRING",
+     "links": [
+      6
+     ]
+    },
+    {
+     "name": "task_id",
+     "type": "STRING",
+     "links": null
+    },
+    {
+     "name": "last_frame_url",
+     "type": "STRING",
+     "links": null
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "HappyWan Preview Reference To Video"
+   },
+   "widgets_values": [
+    "图1中的人物和图2中的人物出现在视频1的场景中，背景音乐参考音频1的节奏，两人相视一笑并互相挥手。",
+    "reference",
+    "720P",
+    "adaptive",
+    5,
+    true,
+    false
+   ]
+  },
+  {
+   "id": 7,
+   "type": "Wan 3.0 API Preview Video",
+   "pos": [
+    720,
+    200
+   ],
+   "size": [
+    420,
+    520
+   ],
+   "flags": {},
+   "order": 6,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "video_url",
+     "type": "STRING",
+     "link": 6
+    }
+   ],
+   "outputs": [
+    {
+     "name": "file_path",
+     "type": "STRING",
+     "links": null
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "Wan 3.0 API Preview Video"
+   },
+   "widgets_values": []
+  }
+ ],
+ "links": [
+  [
+   1,
+   1,
+   0,
+   3,
+   0,
+   "IMAGE"
+  ],
+  [
+   2,
+   2,
+   0,
+   3,
+   1,
+   "IMAGE"
+  ],
+  [
+   3,
+   3,
+   0,
+   6,
+   0,
+   "IMAGE"
+  ],
+  [
+   4,
+   4,
+   0,
+   6,
+   1,
+   "VIDEO"
+  ],
+  [
+   5,
+   5,
+   0,
+   6,
+   11,
+   "AUDIO"
+  ],
+  [
+   6,
+   6,
+   0,
+   7,
+   0,
+   "STRING"
+  ]
+ ],
+ "groups": [],
+ "config": {},
+ "extra": {
+  "note": "HappyWan Preview (happywan-preview, Bailian only) all-in-one reference. Replace the example files. Prompt refers to media by type and order: 图1..图50 (IMAGE batch order), 视频1..视频10, 音频1..音频10. Each video/audio 2-45 s, totals <= 45 s. reference_task_type: reference / edit (ratio adaptive, duration -1) / extend (ratio adaptive) / auto. Billable."
+ },
+ "version": 0.4
+}

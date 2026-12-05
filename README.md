@@ -4,6 +4,24 @@ ComfyUI nodes for Wan 3.0 and Wan 3.0 Prime video generation through Tencent VOD
 
 Video generation is a paid operation on all providers. OSS hosts input media separately from the Wan generation charge.
 
+## HappyWan Preview (invite-test model `happywan-preview`)
+
+Separate nodes under the `HappyWan Preview` category: Text To Video, Frame To Video, Reference To Video (all-in-one reference, edit, extend) and Query Task. Only Bailian serves this model, so these nodes always use the `bailian_*` and `oss_*` settings, whatever `provider` is set to. The invite test ends 2026-12-07 23:59 (GMT+8); the released model may use another name.
+
+Differences from the Wan 3.0 nodes:
+
+- No `enhance_prompt`, `seed`, `negative_prompt` or `super_resolution`; the API rejects `prompt_extend` and `seed`, so they are never sent.
+- `duration` is -1 (smart) or 2-45 seconds. `ratio` adds `21:9`.
+- `reference_task_type`: `reference`, `edit` (requires a reference video, `ratio=adaptive`, `duration=-1`), `extend` (requires a reference video, `ratio=adaptive`) or `auto`. Text and frame modes always send `auto`.
+- Reference To Video accepts up to 50 images (one IMAGE batch, in 图1..图N order), 10 videos and 10 audios in any combination. Each video/audio is 2-45 seconds and each total is at most 45 seconds; videos up to 200 MB. Images keep the Wan 3.0 local checks (256-5760 px, aspect 0.4-2.5, 10 MB).
+- Frame To Video accepts a first frame, a last frame, or both.
+- `return_last_frame` adds the generated last frame URL to the `last_frame_url` output. Connect `video_url` to `Wan 3.0 API Preview Video` to save the MP4.
+- Content inspection cannot be disabled for this model; the existing Bailian inspection header is still sent and accepted.
+
+These nodes run synchronously and are not handed to Account Manager's async Wan hook. Bailian allows 5 concurrent tasks per account with a queue of 15; billing is per second of output, plus input video seconds.
+
+See `examples/07_happywan_all_in_one_reference.json`.
+
 ## Image upload memory
 
 Frame and reference image inputs automatically upload original RGB JPEG/PNG files from `LoadImage` without creating full-size IMAGE tensors. Static 8-bit RGBA PNGs are converted to RGB. CPU `ImageResizeKJv2` with Lanczos and `stretch`, `resize`, or `total_pixels` is processed from the file with the same size calculation and pixel results. Equal-size `BatchImagesNode` inputs retain their order. Image size, aspect-ratio, byte-size, and count limits still apply.

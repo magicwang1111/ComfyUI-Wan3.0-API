@@ -161,6 +161,9 @@ class OpcClient:
         payload = build_payload(request, self.MODELS, self.LABEL)
         if not payload["input"]:
             raise ValueError(f"{self.LABEL} requires prompt or media.")
+        return self.submit_payload(payload)
+
+    def submit_payload(self, payload: dict) -> TaskSubmission:
         data = self.request("POST", self.GENERATION_PATH, payload)
         try:
             output = task_output(data)
