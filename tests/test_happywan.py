@@ -7,11 +7,11 @@ import pytest
 import wan3_api
 from wan3_api import config, happywan_nodes
 from wan3_api.happywan import HappyWanClient, HappyWanRequest, build_payload, validate, video_result
-from wan3_api.models import TaskSubmission, UploadedObject, VideoResult
+from wan3_api.models import MediaBlob, TaskSubmission, UploadedObject, VideoResult
 
 WS = "https://ws-test.cn-beijing.maas.aliyuncs.com/api/v1"
 GEN = WS + "/services/aigc/video-generation/video-synthesis"
-CFG = {"provider": "opc", "bailian_api_key": "test-secret", "bailian_base_url": WS}
+CFG = {"provider": "bailian", "bailian_api_key": "test-secret", "bailian_base_url": WS}
 
 
 def request(**kwargs):
@@ -43,12 +43,48 @@ class FakeVideo:
 def test_text_payload_omits_wan3_only_fields():
     payload = build_payload(request(duration=45, ratio="21:9"))
     assert payload == {
-        "model": "happywan-preview",
+        "model": "happywan",
         "input": {"prompt": "demo"},
         "parameters": {"reference_task_type": "auto", "resolution": "720P", "ratio": "21:9",
                        "duration": 45, "audio": True, "watermark": False},
     }
     assert build_payload(request(return_last_frame=True))["parameters"]["return_last_frame"] is True
+
+
+def test_prime_payload_and_reject_unrelated_model():
+    assert build_payload(request(model="happywan-prime"))["model"] == "happywan-prime"
+    with pytest.raises(ValueError, match="model"):
+        build_payload(request(model="wan3.0-video"))
+
+
+@pytest.mark.parametrize("node", [happywan_nodes.HappyWanTextToVideo,
+    happywan_nodes.HappyWanFrameToVideo, happywan_nodes.HappyWanReferenceToVideo])
+def test_released_model_selector_preserves_existing_widgets(node):
+    schema = node.INPUT_TYPES()
+    assert list(schema["required"])[-1] == "return_last_frame"
+    assert schema["optional"]["model"] == (["happywan", "happywan-prime"], {"default": "happywan"})
+    assert node.CATEGORY == "HappyWan"
+
+
+@pytest.mark.parametrize("model", ["happywan", "happywan-prime"])
+@pytest.mark.parametrize("mode", ["text", "frame", "reference"])
+def test_selected_model_reaches_async_hook(model, mode):
+    result = VideoResult("https://h/v.mp4", "v", "t", "", "SUCCEEDED", {})
+    hook = FakeHook(submit=result)
+    image = np.zeros((1, 256, 256, 3), dtype=np.float32)
+    with mock.patch.object(happywan_nodes, "load_json_config", return_value=CFG), \
+         mock.patch("wan3_api.nodes._workflow_hook", return_value=hook), \
+         mock.patch.object(happywan_nodes, "load_oss_config", return_value=config.OssConfig(
+             "host", "id", "secret", "bucket", "tmp", 86400, True)):
+        if mode == "text":
+            happywan_nodes.HappyWanTextToVideo().generate("demo", "480P", "16:9", 2, model=model)
+        elif mode == "frame":
+            happywan_nodes.HappyWanFrameToVideo().generate("demo", "480P", "16:9", 2, first_frame=image, model=model)
+        else:
+            happywan_nodes.HappyWanReferenceToVideo().generate("demo", "reference", "480P", "16:9", 2,
+                                                            image_01=image, model=model)
+    assert hook.submitted[0][0].model == model
+    assert hook.submitted[0][2] == "happywan"
 
 
 def test_media_order_and_types():
@@ -104,7 +140,8 @@ def test_nodes_registered():
             "Wan 3.0 API Reference To Video"} <= names
 
 
-def test_text_node_uses_bailian_regardless_of_provider():
+@pytest.mark.parametrize("model", ["happywan", "happywan-prime"])
+def test_text_node_uses_selected_bailian_provider(model):
     with (
         mock.patch.object(happywan_nodes, "load_json_config", return_value=CFG),
         mock.patch("wan3_api.opc.requests.Session.request", side_effect=[
@@ -112,11 +149,11 @@ def test_text_node_uses_bailian_regardless_of_provider():
             response({"output": {"task_status": "SUCCEEDED", "video_url": "https://h/v.mp4"}}),
         ]) as http,
     ):
-        result = happywan_nodes.HappyWanTextToVideo().generate("demo", "480P", "16:9", 2, True, False)
+        result = happywan_nodes.HappyWanTextToVideo().generate("demo", "480P", "16:9", 2, True, False, model=model)
     assert result == ("https://h/v.mp4", "t-1", "")
     first = http.call_args_list[0]
     assert first.args == ("POST", GEN)
-    assert first.kwargs["json"]["model"] == "happywan-preview"
+    assert first.kwargs["json"]["model"] == model
     assert "seed" not in first.kwargs["json"]["parameters"]
     assert first.kwargs["headers"]["X-DashScope-Async"] == "enable"
 
@@ -165,7 +202,7 @@ def test_query_node():
 
 def test_dynamic_inputs_schema():
     optional = happywan_nodes.HappyWanReferenceToVideo.INPUT_TYPES()["optional"]
-    assert dict(optional) == {}  # the front end adds sockets
+    assert list(optional) == ["model"]  # the front end adds media sockets
     assert optional["image_01"] == ("IMAGE", {"lazy": True})
     assert optional["video_10"] == ("VIDEO",) and optional["audio_10"] == ("AUDIO",)
     assert "image_50" in optional and "image_51" not in optional and "video_11" not in optional
@@ -185,6 +222,26 @@ def test_one_image_per_socket():
 
 class Blocker:
     pass
+
+
+@pytest.mark.parametrize("provider", ["opc", "tencent", "vapeur", "kuaizi"])
+@pytest.mark.parametrize("operation", ["generate", "query"])
+def test_unsupported_provider_never_uploads_or_submits(provider, operation):
+    hook = FakeHook()
+    with (
+        mock.patch.object(happywan_nodes, "load_json_config", return_value={**CFG, "provider": provider}),
+        mock.patch("wan3_api.nodes._workflow_hook", return_value=hook),
+        mock.patch.object(happywan_nodes, "OssClient") as oss,
+        mock.patch("wan3_api.opc.requests.Session.request") as http,
+    ):
+        with pytest.raises(ValueError, match=f"provider={provider}"):
+            if operation == "query":
+                happywan_nodes.HappyWanQueryTask().query("task-1", False)
+            else:
+                happywan_nodes._generate(request(), [(MediaBlob(b"x", ".png", "image/png"), "Image", "Reference")])
+    assert not hook.submitted
+    oss.assert_not_called()
+    http.assert_not_called()
 
 
 class FakeHook:
@@ -220,7 +277,7 @@ def test_hook_replay_returns_ledger_result_with_last_frame():
     done = VideoResult("https://h/v.mp4", "t-9", "t-9", "", "SUCCEEDED", {"last_frame_url": "https://h/l.jpg"})
     hook = FakeHook(replay=done)
     with (
-        mock.patch.object(happywan_nodes, "load_json_config", return_value=CFG),
+        mock.patch.object(happywan_nodes, "load_json_config", return_value={"provider": "opc"}),
         mock.patch("wan3_api.nodes._workflow_hook", return_value=hook),
     ):
         result = happywan_nodes.HappyWanTextToVideo().generate("demo", "480P", "16:9", 2, True, True)

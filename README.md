@@ -4,13 +4,13 @@ ComfyUI nodes for Wan 3.0 and Wan 3.0 Prime video generation through Tencent VOD
 
 Video generation is a paid operation on all providers. OSS hosts input media separately from the Wan generation charge.
 
-## HappyWan Preview (invite-test model `happywan-preview`)
+## HappyWan / HappyWan Prime (Bailian)
 
-Separate nodes under the `HappyWan Preview` category: Text To Video, Frame To Video, Reference To Video (all-in-one reference, edit, extend) and Query Task. Only Bailian serves this model, so these nodes always use the `bailian_*` and `oss_*` settings, whatever `provider` is set to. The invite test ends 2026-12-07 23:59 (GMT+8); the released model may use another name.
+Separate nodes under the `HappyWan` category: Text To Video, Frame To Video, Reference To Video (all-in-one reference, edit, extend) and Query Task. Generation nodes offer `model=happywan` (default) or `happywan-prime`. These are distinct from Wan3 and Wan3 Prime; the Wan3 model names and provider mappings are unchanged. Both families use the shared `provider` setting. HappyWan currently supports `provider=bailian` with the `bailian_*` and `oss_*` settings. Other providers fail before upload/submission instead of silently using Bailian. OPC needs a verified HappyWan model mapping before it can be enabled. Existing workflows retain their internal `HappyWan Preview ...` node IDs; workflows without the optional model input default to `happywan`. Account Manager resumes previously submitted tasks using their recorded provider even after the configuration changes; manual Query Task uses the configured provider.
 
 Differences from the Wan 3.0 nodes:
 
-- No `enhance_prompt`, `seed`, `negative_prompt` or `super_resolution`; the API rejects `prompt_extend` and `seed`, so they are never sent.
+- No `enhance_prompt`, `seed`, `negative_prompt` or `super_resolution`; HappyWan requests omit `prompt_extend` and `seed`.
 - `duration` is -1 (smart) or 2-45 seconds. `ratio` adds `21:9`.
 - `reference_task_type`: `reference`, `edit` (requires a reference video, `ratio=adaptive`, `duration=-1`), `extend` (requires a reference video, `ratio=adaptive`) or `auto`. Text and frame modes always send `auto`.
 - Reference To Video uses dynamic sockets: `image_01`..`image_50`, `video_01`..`video_10`, `audio_01`..`audio_10`. Connecting a socket adds the next empty one, and disconnecting closes the gap, so 图N is always `image_NN` (视频N `video_NN`, 音频N `audio_NN`). Each image socket takes one image. Any combination of the three types is allowed. Each video/audio is 2-45 seconds and each total is at most 45 seconds; videos up to 200 MB. Images keep the Wan 3.0 local checks (256-5760 px, aspect 0.4-2.5, 10 MB).
@@ -18,7 +18,9 @@ Differences from the Wan 3.0 nodes:
 - `return_last_frame` adds the generated last frame URL to the `last_frame_url` output. Connect `video_url` to `Wan 3.0 API Preview Video` to save the MP4.
 - Content inspection cannot be disabled for this model; the existing Bailian inspection header is still sent and accepted.
 
-These nodes run synchronously and are not handed to Account Manager's async Wan hook. Bailian allows 5 concurrent tasks per account with a queue of 15; billing is per second of output, plus input video seconds.
+When Account Manager's async hook supports the `happywan` provider, it handles submission and polling; otherwise the node waits synchronously. Update Account Manager's Wan adapter alongside this model selector so its request fingerprint distinguishes standard and Prime. Billing and concurrency follow the current Bailian account rules.
+
+See [the 2026-12-09 live checks](docs/bailian-release-check-2026-12-09.md) for actual model requests and OPC availability. The short text-to-video checks do not establish every media, edit/extend, last-frame or duration limit for the released models; existing controls are retained pending those checks.
 
 See `examples/07_happywan_all_in_one_reference.json`.
 

@@ -1,7 +1,7 @@
-"""ComfyUI nodes for the Bailian invite-test model ``happywan-preview``.
+"""ComfyUI nodes for Bailian HappyWan and HappyWan Prime.
 
-These nodes always call Bailian (the only platform serving this model),
-whatever ``provider`` is set to. When Account Manager's async Wan hook lists
+These nodes respect the shared ``provider`` setting; currently only Bailian
+is supported for HappyWan. When Account Manager's async Wan hook lists
 the ``happywan`` provider, the paid call is handed to it and the worker is
 released while Bailian renders; otherwise the node waits synchronously.
 """
@@ -10,10 +10,10 @@ from __future__ import annotations
 import json
 import re
 
-from .config import load_bailian_config, load_json_config, load_oss_config
+from .config import load_bailian_config, load_json_config, load_oss_config, load_provider
 from .happywan import (
     DURATIONS, MAX_MEDIA_SECONDS, MAX_REFERENCE_AUDIOS, MAX_REFERENCE_IMAGES, MAX_REFERENCE_VIDEOS,
-    MAX_VIDEO_BYTES, RATIOS, RESOLUTIONS, TASK_TYPES,
+    MAX_VIDEO_BYTES, MODEL, MODELS, RATIOS, RESOLUTIONS, TASK_TYPES,
     HappyWanClient, HappyWanRequest, HappyWanResult, validate, video_result,
 )
 from .media import audio_to_blob, video_to_blob
@@ -25,7 +25,7 @@ from .opc import OpcSubmissionUncertain, OpcTaskError
 from .oss_client import OssClient
 from .tencent_vod import sanitize_task
 
-NODE_CATEGORY = "HappyWan Preview"
+NODE_CATEGORY = "HappyWan"
 NODE_PREFIX = "HappyWan Preview"
 RETURN_TYPES = ("STRING", "STRING", "STRING")
 RETURN_NAMES = ("video_url", "task_id", "last_frame_url")
@@ -44,9 +44,15 @@ def _async_hook():
     return hook
 
 
+def _api_config(data):
+    provider = load_provider(data)
+    if provider != "bailian":
+        raise ValueError(f"HappyWan does not currently support provider={provider}. "
+                         "Set provider=bailian; no request was submitted or routed to another provider.")
+    return load_bailian_config(data)
+
+
 def _generate(request: HappyWanRequest, media: list[tuple[MediaBlob, str, str]]) -> HappyWanResult:
-    data = load_json_config()
-    api_config = load_bailian_config(data)
     validate(request, [(item.get("Category"), item.get("Usage")) for item in request.file_infos]
              + [(category, usage) for _, category, usage in media])
 
@@ -58,6 +64,8 @@ def _generate(request: HappyWanRequest, media: list[tuple[MediaBlob, str, str]])
         if replayed is not None:
             return replayed
 
+    data = load_json_config()
+    api_config = _api_config(data)
     if not media:
         if hook is not None:
             handed = _hook_call(hook, "submit", request, [], prompt_required=False, provider=HOOK_PROVIDER)
@@ -111,7 +119,7 @@ def _required(*, ratio_default: str, task_type: bool = False) -> dict:
         required["reference_task_type"] = (TASK_TYPES, {
             "default": "reference",
             "tooltip": "reference: 参考生视频; edit: 编辑视频1 (ratio adaptive, duration -1); "
-                       "extend: 延长视频1 (ratio adaptive); auto: 模型自动判断（邀测期间较慢）",
+                       "extend: 延长视频1 (ratio adaptive); auto: 模型自动判断",
         })
     required.update({
         "resolution": (RESOLUTIONS, {"default": "720P"}),
@@ -123,11 +131,11 @@ def _required(*, ratio_default: str, task_type: bool = False) -> dict:
     return required
 
 
-def _request(prompt, resolution, ratio, duration, audio, return_last_frame, reference_task_type="auto"):
+def _request(prompt, resolution, ratio, duration, audio, return_last_frame, reference_task_type="auto", model=MODEL):
     return HappyWanRequest(
         prompt=str(prompt or ""), resolution=str(resolution), ratio=str(ratio), duration=int(duration),
         session_id=_session_id(), audio=bool(audio), reference_task_type=str(reference_task_type),
-        return_last_frame=bool(return_last_frame),
+        return_last_frame=bool(return_last_frame), model=str(model),
     )
 
 
@@ -148,17 +156,18 @@ def _outputs(result):
 class HappyWanTextToVideo:
     @classmethod
     def INPUT_TYPES(cls):
-        return {"required": _required(ratio_default="16:9")}
+        return {"required": _required(ratio_default="16:9"),
+                "optional": {"model": (MODELS, {"default": MODEL})}}
 
     RETURN_TYPES = RETURN_TYPES
     RETURN_NAMES = RETURN_NAMES
     FUNCTION = "generate"
     CATEGORY = NODE_CATEGORY
 
-    def generate(self, prompt, resolution, ratio, duration, audio=True, return_last_frame=False):
+    def generate(self, prompt, resolution, ratio, duration, audio=True, return_last_frame=False, model=MODEL):
         if not str(prompt or "").strip():
             raise ValueError("prompt is required for text-to-video.")
-        request = _request(prompt, resolution, ratio, duration, audio, return_last_frame)
+        request = _request(prompt, resolution, ratio, duration, audio, return_last_frame, model=model)
         return _outputs(_generate(request, []))
 
 
@@ -166,7 +175,8 @@ class HappyWanFrameToVideo:
     @classmethod
     def INPUT_TYPES(cls):
         return {"required": _required(ratio_default="adaptive"),
-                "optional": {"first_frame": ("IMAGE", {"lazy": True}), "last_frame": ("IMAGE", {"lazy": True})},
+                "optional": {"first_frame": ("IMAGE", {"lazy": True}), "last_frame": ("IMAGE", {"lazy": True}),
+                             "model": (MODELS, {"default": MODEL})},
                 "hidden": {"dynprompt": "DYNPROMPT", "unique_id": "UNIQUE_ID"}}
 
     RETURN_TYPES = RETURN_TYPES
@@ -179,13 +189,13 @@ class HappyWanFrameToVideo:
         return required_image_inputs(dynprompt, unique_id, images)
 
     def generate(self, prompt, resolution, ratio, duration, audio=True, return_last_frame=False,
-                 first_frame=None, last_frame=None, dynprompt=None, unique_id=None):
+                 first_frame=None, last_frame=None, dynprompt=None, unique_id=None, model=MODEL):
         first = _image_blobs(first_frame, dynprompt, unique_id, "first_frame", 1)
         last = _image_blobs(last_frame, dynprompt, unique_id, "last_frame", 1)
         if not first and not last:
             raise ValueError("Connect first_frame, last_frame, or both.")
         media = [(blob, "Image", "FirstFrame") for blob in first] + [(blob, "Image", "LastFrame") for blob in last]
-        request = _request(prompt, resolution, ratio, duration, audio, return_last_frame)
+        request = _request(prompt, resolution, ratio, duration, audio, return_last_frame, model=model)
         return _outputs(_generate(request, media))
 
 
@@ -202,9 +212,11 @@ class DynamicMediaInputs(dict):
     """
 
     def __contains__(self, key):
-        return self._input_type(key) is not None
+        return super().__contains__(key) or self._input_type(key) is not None
 
     def __getitem__(self, key):
+        if super().__contains__(key):
+            return super().__getitem__(key)
         input_type = self._input_type(key)
         if input_type is None:
             raise KeyError(key)
@@ -236,7 +248,8 @@ class HappyWanReferenceToVideo:
 
     @classmethod
     def INPUT_TYPES(cls):
-        return {"required": _required(ratio_default="adaptive", task_type=True), "optional": DynamicMediaInputs(),
+        return {"required": _required(ratio_default="adaptive", task_type=True),
+                "optional": DynamicMediaInputs(model=(MODELS, {"default": MODEL})),
                 "hidden": {"dynprompt": "DYNPROMPT", "unique_id": "UNIQUE_ID"}}
 
     RETURN_TYPES = RETURN_TYPES
@@ -249,7 +262,7 @@ class HappyWanReferenceToVideo:
         return required_image_inputs(dynprompt, unique_id, images)
 
     def generate(self, prompt, reference_task_type, resolution, ratio, duration, audio=True,
-                 return_last_frame=False, dynprompt=None, unique_id=None, **kwargs):
+                 return_last_frame=False, dynprompt=None, unique_id=None, model=MODEL, **kwargs):
         images = []
         for _, name, value in _dynamic_inputs(kwargs, "image"):
             # One image per socket keeps 图N equal to image_NN.
@@ -269,7 +282,7 @@ class HappyWanReferenceToVideo:
         media = ([(blob, "Image", "Reference") for blob in images]
                  + [(blob, "Video", "Reference") for blob in videos]
                  + [(blob, "Audio", "Reference") for blob in audios])
-        request = _request(prompt, resolution, ratio, duration, audio, return_last_frame, reference_task_type)
+        request = _request(prompt, resolution, ratio, duration, audio, return_last_frame, reference_task_type, model)
         return _outputs(_generate(request, media))
 
 
@@ -288,7 +301,7 @@ class HappyWanQueryTask:
         task_id = str(task_id or "").strip()
         if not task_id:
             raise ValueError("task_id is required.")
-        with HappyWanClient(load_bailian_config(load_json_config())) as client:
+        with HappyWanClient(_api_config(load_json_config())) as client:
             detail = client.wait_for_task(task_id) if wait_for_completion else client.describe_task(task_id)
             status = client.check_task(detail, task_id)
         video_url = last_frame_url = ""
@@ -306,4 +319,4 @@ NODE_CLASS_MAPPINGS = {
     f"{NODE_PREFIX} Query Task": HappyWanQueryTask,
 }
 
-NODE_DISPLAY_NAME_MAPPINGS = {key: key for key in NODE_CLASS_MAPPINGS}
+NODE_DISPLAY_NAME_MAPPINGS = {key: key.replace(NODE_PREFIX, "HappyWan", 1) for key in NODE_CLASS_MAPPINGS}

@@ -1,4 +1,4 @@
-"""Bailian invite-test model ``happywan-preview`` (视频生成模型261205).
+"""Bailian HappyWan and HappyWan Prime video generation.
 
 Same DashScope async protocol as Wan 3.0 on Bailian, but different parameters:
 no ``prompt_extend`` / ``seed``, a ``reference_task_type`` switch, durations up
@@ -15,7 +15,8 @@ from urllib.parse import urlsplit
 from .bailian import BailianClient, BailianError, BailianSubmissionUncertain, BailianTaskError
 from .models import TaskSubmission
 
-MODEL = "happywan-preview"
+MODEL = "happywan"
+MODELS = [MODEL, "happywan-prime"]
 LABEL = "HappyWan"
 RESOLUTIONS = ["480P", "720P", "1080P"]
 RATIOS = ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"]
@@ -49,6 +50,7 @@ class HappyWanRequest:
     reference_task_type: str = "auto"
     return_last_frame: bool = False
     file_infos: list[dict[str, Any]] = field(default_factory=list)
+    model: str = MODEL
 
 
 @dataclass(frozen=True)
@@ -68,6 +70,8 @@ class HappyWanResult:
 
 def validate(request: HappyWanRequest, categories: list[tuple[str, str]]) -> None:
     """Check the request plus every media item (uploaded or still local)."""
+    if request.model not in MODELS:
+        raise ValueError(f"model must be one of: {', '.join(MODELS)}")
     if request.resolution not in RESOLUTIONS:
         raise ValueError(f"resolution must be one of: {', '.join(RESOLUTIONS)}")
     if request.ratio not in RATIOS:
@@ -128,11 +132,11 @@ def build_payload(request: HappyWanRequest) -> dict:
     }
     if request.return_last_frame:
         parameters["return_last_frame"] = True
-    return {"model": MODEL, "input": input_data, "parameters": parameters}
+    return {"model": request.model, "input": input_data, "parameters": parameters}
 
 
 class HappyWanClient(BailianClient):
-    """Bailian client for happywan-preview.
+    """Bailian client for HappyWan and HappyWan Prime.
 
     ``create_video`` / ``describe_task`` / ``check_task`` and ``video_result``
     below are the interface Account Manager's async Wan adapter drives.
