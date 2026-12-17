@@ -182,7 +182,8 @@ The same values can be supplied through the environment variables documented in 
 - **Wan 3.0 API Frame To Video** accepts a first frame, last frame, or both (OPC requires a first frame when using a last frame). Frames are uploaded to OSS and submitted as `FirstFrame` / `LastFrame`; aspect ratio is fixed to `adaptive`.
 - **Wan 3.0 API Reference To Video** accepts an IMAGE batch of up to 10 images, five VIDEO sockets, and five AUDIO sockets. OPC additionally supports audio-only references and public file/webpage URLs. Reference video and audio are each limited to 15 seconds total.
 - **Wan 3.0 API Query Task** performs one status query or waits for completion, allowing recovery from an interrupted workflow.
-- **Wan 3.0 API Preview Video** downloads the temporary result without re-encoding and shows a responsive video preview.
+- **Wan 3.0 API Preview Video** downloads the temporary result without re-encoding and shows a responsive video preview. The connection and read timeouts are 30 and 600 seconds. Transient transfer failures retry after 2, 5 and 10 seconds. Within one execution the node resumes a partial file only with a matching validator and valid byte range. Otherwise it restarts the download.
+- With a compatible Account Manager, the node can query the original paid task for a fresh URL after HTTP 401, 403, 404 or 410. If transient failures exhaust the download attempts, a managed workflow can release the worker and resume from its checkpoint once after 30 seconds. A new worker starts a fresh file. No generation request is sent by the downloader.
 
 All generation nodes return `video_url`, `video_id`, and `task_id`. Keep the TaskId when diagnosing or recovering an interrupted job.
 

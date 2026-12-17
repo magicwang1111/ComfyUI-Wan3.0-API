@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 import os
+import re
+import sys
 import time
 import urllib.parse
 import uuid
@@ -527,6 +530,123 @@ def _publish_video(temporary: str, folder: str, filename: str, counter: int) -> 
         return file, path
 
 
+DOWNLOAD_DELAYS = (2, 5, 10)
+_RETRYABLE_HTTP = {408, 425, 429, 500, 502, 503, 504}
+_EXPIRED_HTTP = {401, 403, 404, 410}
+
+
+class DownloadInterrupted(RuntimeError):
+    """A recoverable transfer failure, without the signed URL."""
+
+
+def _check_interrupt():
+    manager = sys.modules.get("comfy.model_management")
+    if manager is not None:
+        manager.throw_exception_if_processing_interrupted()
+
+
+class _VideoTransfer:
+    def __init__(self, url, path, hook):
+        self.url = url
+        self.path = path
+        self.hook = hook
+        self.size = 0
+        self.validator = None
+        self.total = None
+
+    def discard(self):
+        if os.path.exists(self.path):
+            os.remove(self.path)
+        if self.hook is not None and self.size:
+            self.hook.downloaded(-self.size)
+        self.size = 0
+        self.validator = self.total = None
+
+    def receive(self):
+        headers = {"Accept-Encoding": "identity"}
+        if self.size and self.validator:
+            headers.update({"Range": f"bytes={self.size}-", "If-Range": self.validator})
+        with requests.get(self.url, headers=headers, stream=True, timeout=(30, 600)) as response:
+            status = response.status_code
+            if status == 416 and "Range" in headers:
+                self.discard()
+                raise DownloadInterrupted("HTTP 416")
+            response.raise_for_status()
+            if status not in (200, 206):
+                raise RuntimeError(f"Unexpected video HTTP status {status}")
+            content_type = response.headers.get("Content-Type", "").lower()
+            if content_type.startswith(("text/", "application/json", "application/xml")):
+                raise RuntimeError("Download returned a document instead of a video")
+            etag = response.headers.get("ETag")
+            validator = etag if etag and not etag.startswith("W/") else response.headers.get("Last-Modified")
+            if status == 206:
+                match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", response.headers.get("Content-Range", ""))
+                if not match or "Range" not in headers:
+                    self.discard()
+                    raise DownloadInterrupted("Invalid Content-Range")
+                start, end, total = map(int, match.groups())
+                if (start != self.size or end != total - 1 or start > end
+                        or self.total not in (None, total) or validator != self.validator):
+                    self.discard()
+                    raise DownloadInterrupted("Range or video identity changed")
+                self.total = total
+            else:
+                # A server ignoring Range or rejecting If-Range returns a fresh 200.
+                self.discard()
+                self.validator = validator
+                length = response.headers.get("Content-Length")
+                if length is not None and not length.isdecimal():
+                    raise DownloadInterrupted("Invalid video Content-Length")
+                self.total = int(length) if length is not None else None
+            if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+                raise RuntimeError("Unexpected video content encoding")
+            with open(self.path, "ab" if self.size else "xb") as handle:
+                for chunk in response.iter_content(chunk_size=8 * 1024 * 1024):
+                    _check_interrupt()
+                    if not chunk:
+                        continue
+                    if self.hook is not None:
+                        self.hook.before_download(len(chunk))
+                    handle.write(chunk)
+                    if self.hook is not None:
+                        self.hook.downloaded(len(chunk))
+                    self.size += len(chunk)
+            if not self.size or (self.total is not None and self.size != self.total):
+                raise DownloadInterrupted("Incomplete video download")
+
+    def run(self):
+        refreshed = False
+        for attempt in range(len(DOWNLOAD_DELAYS) + 1):
+            _check_interrupt()
+            try:
+                self.receive()
+                return
+            except requests.HTTPError as exc:
+                status = exc.response.status_code if exc.response is not None else None
+                reason = f"HTTP {status}"
+                if status in _EXPIRED_HTTP and not refreshed:
+                    refreshed = True
+                    fresh = _hook_call(self.hook, "refresh_video_url", self.url)
+                    if not fresh or fresh == self.url:
+                        raise RuntimeError(reason + "; no fresh video URL available") from None
+                    self.url = fresh
+                    self.discard()
+                elif status not in _RETRYABLE_HTTP:
+                    raise RuntimeError(reason) from None
+            except (requests.Timeout, requests.ConnectionError, requests.exceptions.ChunkedEncodingError,
+                    DownloadInterrupted) as exc:
+                reason = str(exc) if isinstance(exc, DownloadInterrupted) else type(exc).__name__
+            except requests.RequestException as exc:
+                raise RuntimeError(type(exc).__name__) from None
+            if attempt == len(DOWNLOAD_DELAYS):
+                raise DownloadInterrupted(f"{reason} after {attempt + 1} download attempts")
+            delay = DOWNLOAD_DELAYS[attempt]
+            logging.warning("Wan video download %s, retrying in %ss (%d bytes received)", reason, delay, self.size)
+            for _ in range(delay):
+                _check_interrupt()
+                time.sleep(1)
+
+
 class WanPreviewVideo:
     @classmethod
     def INPUT_TYPES(cls):
@@ -552,31 +672,19 @@ class WanPreviewVideo:
         # compute the same counter at the same moment.
         temporary = os.path.join(full_output_folder, f"{filename}_{counter:05}_.{uuid.uuid4().hex}.part")
         hook = _workflow_hook()
-        accounted = 0
+        transfer = _VideoTransfer(video_url, temporary, hook)
         try:
-            with requests.get(video_url, stream=True, timeout=(15, 600)) as response:
-                response.raise_for_status()
-                with open(temporary, "wb") as handle:
-                    for chunk in response.iter_content(chunk_size=8 * 1024 * 1024):
-                        if chunk:
-                            if hook is not None:
-                                hook.before_download(len(chunk))
-                            handle.write(chunk)
-                            if hook is not None:
-                                hook.downloaded(len(chunk))
-                                accounted += len(chunk)
-            if not os.path.getsize(temporary):
-                raise RuntimeError("Downloaded video is empty.")
+            transfer.run()
             file, file_path = _publish_video(temporary, full_output_folder, filename, counter)
-        except Exception as exc:
-            if os.path.exists(temporary):
-                os.remove(temporary)
-            if hook is not None:
-                hook.downloaded(-accounted)
-            raise RuntimeError(
-                f"Video download failed: {exc}. "
-                "Query the task_id and retry."
-            ) from exc
+        except BaseException as exc:
+            transfer.discard()
+            if isinstance(exc, DownloadInterrupted):
+                pending = _hook_call(hook, "defer_video_download", transfer.url)
+                if pending is not None:
+                    return pending
+            if not isinstance(exc, (RuntimeError, OSError)):
+                raise
+            raise RuntimeError(f"Video download failed: {exc}. Query the task_id and retry.") from exc
         preview_url = _local_media_url(file, subfolder, "output")
         return {
             "ui": {

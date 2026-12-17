@@ -89,6 +89,8 @@ def test_download_checks_disk_per_chunk_and_publishes_only_complete_file(tmp_pat
         hook.before_download.side_effect = [None, OSError('low disk')]
     response = mock.MagicMock()
     response.__enter__.return_value = response
+    response.headers = {}
+    response.status_code = 200
     response.iter_content.return_value = [b'first', b'second']
     final = tmp_path / 'video_00001_.mp4'
     with (
@@ -262,6 +264,8 @@ def test_concurrent_downloads_with_the_same_counter_never_overwrite_each_other(t
     taken.write_bytes(b'another prompt')
     response = mock.MagicMock()
     response.__enter__.return_value = response
+    response.headers = {}
+    response.status_code = 200
     response.iter_content.return_value = [b'mine']
     with (
         mock.patch.object(nodes, '_workflow_hook', return_value=None),
