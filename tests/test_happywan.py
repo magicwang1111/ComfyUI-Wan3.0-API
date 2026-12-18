@@ -1,3 +1,4 @@
+import json
 from dataclasses import replace
 from unittest import mock
 
@@ -6,6 +7,7 @@ import pytest
 
 import wan3_api
 from wan3_api import config, happywan_nodes
+from wan3_api.bailian import BailianError
 from wan3_api.happywan import HappyWanClient, HappyWanRequest, build_payload, validate, video_result
 from wan3_api.models import MediaBlob, TaskSubmission, UploadedObject, VideoResult
 
@@ -38,6 +40,29 @@ class FakeVideo:
     def save_to(self, path):
         with open(path, "wb") as handle:
             handle.write(b"mp4")
+
+
+@pytest.mark.parametrize("model", ["happywan", "happywan-prime"])
+def test_generation_sends_data_inspection_header(model):
+    accepted = response({"output": {"task_id": "t"}})
+    with HappyWanClient(config.load_bailian_config(CFG)) as client, \
+         mock.patch.object(client.session, "send", return_value=accepted) as send:
+        client.create_video(request(model=model))
+
+    prepared = send.call_args.args[0]
+    assert (prepared.method, prepared.url) == ("POST", GEN)
+    assert json.loads(prepared.body)["model"] == model
+    assert json.loads(prepared.headers["X-DashScope-DataInspection"]) == {"input": "disable", "output": "disable"}
+    assert prepared.headers["X-DashScope-Async"] == "enable"
+
+
+def test_generation_reports_permission_denial_without_resubmitting():
+    denied = response({"code": "Forbidden", "message": "DataInspection permission denied"}, 403)
+    with HappyWanClient(config.load_bailian_config(CFG)) as client, \
+         mock.patch.object(client.session, "send", return_value=denied) as send:
+        with pytest.raises(BailianError, match="HTTP 403.*DataInspection permission denied"):
+            client.create_video(request())
+    send.assert_called_once()
 
 
 def test_text_payload_omits_wan3_only_fields():
