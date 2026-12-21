@@ -66,6 +66,7 @@ def _generate(request: HappyWanRequest, media: list[tuple[MediaBlob, str, str]])
 
     data = load_json_config()
     api_config = _api_config(data)
+    wan_nodes._archive_media(media)
     if not media:
         if hook is not None:
             handed = _hook_call(hook, "submit", request, [], prompt_required=False, provider=HOOK_PROVIDER)

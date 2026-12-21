@@ -64,6 +64,22 @@ def _session_id() -> str:
     return f"wan3-{uuid.uuid4().hex[:24]}"
 
 
+def _archive_reference(source):
+    try:
+        from server import PromptServer
+    except ImportError:
+        return
+    save = getattr(getattr(PromptServer, 'instance', None), 'account_manager_reference', None)
+    if save is not None:
+        save(source)
+
+
+def _archive_media(media):
+    for blob, category, _ in media:
+        if str(category).lower() in ('image', 'video'):
+            _archive_reference(blob.data)
+
+
 def _workflow_hook():
     """Account Manager's submit/collect hook, when the queue owner installed it.
 
@@ -185,6 +201,7 @@ def _generate(request: WanVideoRequest, media: list[tuple[MediaBlob, str, str]],
         if replayed is not None:
             return replayed
 
+    _archive_media(media)
     if not media:
         if hook is not None:
             handed = _hook_call(hook, "submit", request, [], prompt_required=prompt_required)
@@ -418,6 +435,9 @@ class WanReferenceToVideo:
             negative_prompt, enhance_prompt, seed, _session_id(), super_resolution,
             audio_generation,
         )
+        for url in (file_url, link_url):
+            if url.startswith(('https://','http://')):
+                _archive_reference(url)
         if file_url:
             request.file_infos.append(_file_info(file_url, "File", "Reference"))
         if link_url:
